@@ -2,7 +2,7 @@
 //! them for good, so that old addresses go on working and a browser can check what was signed
 //! before. A browser follows only what is signed, so the host cannot make one up.
 
-use std::collections::{ BTreeMap , HashMap , HashSet };
+use std::collections::{ BTreeMap , BTreeSet , HashMap , HashSet };
 
 use anyhow::{ Context as _ , Result , ensure };
 use base64::Engine as _;
@@ -37,6 +37,18 @@ pub( crate ) struct Text {
 	pub number: u64 ,
 	/// The hash of the text before it.
 	pub previous: Option<String> ,
+	/// Whose keys the two people have, for a text about a person and for no other. Without it the host
+	/// could say so itself.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub keys: Option<Firsts> ,
+}
+
+/// The hashes of the first texts about the keys of two people.
+#[ derive( Clone , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+pub( crate ) struct Firsts {
+	pub from: String ,
+	pub to: String ,
 }
 
 /// A signature of an account, or of the owner key if there is no account.
@@ -76,6 +88,9 @@ impl Went {
 impl Text {
 	/// Checks that a text can come right after the one before, which is the last of the same UUID.
 	pub fn follows( &self , before: Option<( &Self , &str )> ) -> bool {
+		if self.keys.is_some() != ( self.kind == Kind::Person ) {
+			return false;
+		}
 		let Some( ( before , text ) ) = before else {
 			return self.number == 1 && self.previous.is_none() && self.from != self.to;
 		};
@@ -130,6 +145,29 @@ impl Ways {
 			}
 		}
 		found
+	}
+
+	/// The people who gave an account to somebody else when their sign-ins were merged. It signed the
+	/// texts about that.
+	pub fn givers( &self , account: Uuid ) -> Vec<Uuid> {
+		let signed = |( text , went ): &( Text , Went )| {
+			text.kind == Kind::Person
+				&& went.signatures.iter().any( |one| one.account == Some( account ) )
+		};
+		let found = self.all.iter().filter( |( _ , texts )| texts.iter().any( signed ) );
+		found.map( |( from , _ )| *from ).collect()
+	}
+
+	/// The texts of one old UUID alone.
+	pub fn way( &self , from: Uuid ) -> Option<Vec<Json>> {
+		let texts = self.all.get( &from )?;
+		Some( texts.iter().map( |( _ , went )| went.to_json() ).collect() )
+	}
+
+	/// Everybody who is named where one of these people went, and themselves.
+	pub fn named( &self , people: &[ Uuid ] ) -> BTreeSet<Uuid> {
+		let texts = people.iter().filter_map( |id| self.all.get( id ) ).flatten();
+		texts.flat_map( |( text , _ )| [ text.from , text.to ] ).chain( people.iter().copied() ).collect()
 	}
 
 	/// The texts of all that is the same thing, for a browser to check. There is nothing if it went
@@ -190,7 +228,7 @@ mod tests {
 
 	fn text( from: Uuid , to: Uuid , number: u64 , before: Option<&Went> ) -> String {
 		let previous = before.map( |before| hash_text( &before.text ) );
-		let text = Text { kind: Kind::Account , from , to , number , previous };
+		let text = Text { kind: Kind::Account , from , to , number , previous , keys: None };
 		serde_json::to_string( &text ).unwrap()
 	}
 

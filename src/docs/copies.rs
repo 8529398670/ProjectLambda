@@ -17,7 +17,7 @@ use crate::collections::{ Collection , Keep };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::after;
-use crate::lists::Sight;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::store::{ COPIES , COPY_BODY , DOC_BODY , Tx , WriteTx };
 use crate::wire::{ Access , Call , Failure , Input };
@@ -81,25 +81,29 @@ pub( super ) fn remove_some( tx: &WriteTx , prefix: &[ u8 ] ) -> Result<bool> {
 	Ok( !found.is_empty() )
 }
 
-/// What all old copies of the docs of an account take, in bytes.
+/// What all old copies of the docs of an account take, in bytes, with those of accounts that were
+/// merged into it.
 ///
 /// # Errors
 ///
 /// Those of the disk.
 pub( crate ) fn size_of_copies( tx: &Tx , account: Uuid ) -> Result<u64> {
+	let own = lists::with_behind( tx , account )?;
 	let all = tx.all::<Kept>( COPIES )?.into_iter();
-	Ok( all.filter( |( _ , kept )| kept.meta.owner == account ).map( |( _ , kept )| kept.size ).sum() )
+	Ok( all.filter( |( _ , kept )| own.contains( &kept.meta.owner ) ).map( |( _ , kept )| kept.size ).sum() )
 }
 
-/// What the docs of an account take, in bytes: those that are there, and those in the trash.
+/// What the docs of an account take, in bytes: those that are there, and those in the trash. Those of
+/// accounts that were merged into it count too.
 ///
 /// # Errors
 ///
 /// Those of the disk.
 pub( crate ) fn size_of_docs( tx: &Tx , account: Uuid ) -> Result<( u64 , u64 )> {
+	let own = lists::with_behind( tx , account )?;
 	let ( mut there , mut gone ) = ( 0 , 0 );
 	super::each::<Meta>( tx , super::DOC_META , |place , meta| {
-		if meta.owner == account {
+		if own.contains( &meta.owner ) {
 			let size = tx.size_of( DOC_BODY , place )?;
 			*( if meta.gone.is_none() { &mut there } else { &mut gone } ) += size;
 		}

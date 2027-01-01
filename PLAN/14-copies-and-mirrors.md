@@ -77,7 +77,7 @@ The owner can move a group to another instance, with its docs and its settings.
 
 ## Merging
 
-A merge moves everything from one thing into another of the same kind. The one that is left empty goes away, and its name and addresses lead to the one that stays.
+A merge makes two things of the same kind into one. One of them stays, and the name and addresses of the other lead to it. Two accounts of one instance become one without moving anything: the one that stays stands for the other from then on, wherever a doc, a list or a group names it. What is in different instances is moved first.
 
 | Merge | What happens |
 | --- | --- |
@@ -92,7 +92,7 @@ A merge moves everything from one thing into another of the same kind. The one t
 
 | Clash | Picked unless changed |
 | --- | --- |
-| Two roles in one instance, or two rights in one group | The lower one |
+| Two roles in one instance, or two rights in one group | The lower one. If nobody else manages the group, they go on managing it |
 | Two limits or end dates | Those of the one that stays |
 | The same chosen doc ID twice | The one that stays keeps it, and the other doc gets its UUID as its ID |
 | Two secrets with the same name | The one that stays |
@@ -106,7 +106,7 @@ A merge moves everything from one thing into another of the same kind. The one t
 
 ### End-to-end docs in a move or a merge
 
-A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, and its signature names both and the instance. So a browser that can open both sides wraps the key again and signs the newest state again, as itself. The history still says who made each change. The browser does so in batches, and goes on where it was after a break.
+A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, and its signature names both and the instance. So in a move, a browser that can open both sides wraps the key again and signs the newest state again, as itself. A merge of two accounts in one instance needs none of that: the browser opens what the other account had with the keys of that one. The history still says who made each change. The browser does so in batches, and goes on where it was after a break.
 
 - **Which browser**: that of the owner for the owner’s own accounts, and for everyone with [owner recovery](10-encryption.md#owner-recovery). For someone without it, that person says yes in a browser of theirs, and for two sign-ins in a browser of each.
 - **For the docs of a group**, that of someone who manages it, or the owner’s as above.
@@ -118,10 +118,10 @@ A doc’s contents stay as they are. Its key is wrapped for one account or list 
 For as long as [`keeping.removed`](24-config-reference.md#host) says, 30 days by default, the owner can take a merge apart. Whoever merged two groups can do that for those.
 
 - What came from the other side goes back to it, with the members, roles and settings it had, also if it was changed since. What was made after the merge stays where it is.
-- It is a move like the first one, with a preview, and it lists the docs that others were given access to since.
+- It has a preview like the merge, which lists the docs that others were given access to since. Only docs that were changed after the merge have to be sealed and signed again.
 - A sign-in that comes back needs a new link, or a restore link for its end-to-end docs, because its devices are gone.
 - Keys and links that stopped do not come back.
-- After that time the merge is final, and what was kept for this is deleted.
+- After that time the merge is final, and what was kept for this is deleted. The keys of the account that went stay, because its docs still open with them.
 
 ## How a mirror stays in step
 

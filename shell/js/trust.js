@@ -10,6 +10,9 @@ const Trust = {
 	// How often the vouchers of vouchers are looked up.
 	STEPS: 20,
 	MOST: 500,
+	// For how long an account is not looked up again that did what it may not, in milliseconds.
+	AGAIN: 5000,
+	lookedAgain: new Map(),
 
 	// of gives what is known of accounts, by their UUIDs: { person , keys , newest , state , first }.
 	// `keys` has { box , sign } by number. The state is "own", "vouched", "seen", "new" for somebody
@@ -26,6 +29,20 @@ const Trust = {
 			return new Map( ids.map( ( id ) => [ id , this.accounts.get( `${me} ${id}` ) ?? this.nobody() ] ) );
 		};
 		// One after the other, so that nothing is asked twice.
+		const done = this.asking.then( work );
+		this.asking = done.catch( () => {} );
+		return done;
+	},
+
+	// again looks an account up that is known already, because it did something that it could not do. It
+	// can stand for another one since a merge.
+	again( me , ask , account ) {
+		const place = `${me} ${account}`;
+		const work = async () => {
+			if ( account === me || performance.now() - ( this.lookedAgain.get( place ) ?? -Infinity ) < this.AGAIN ) return;
+			this.lookedAgain.set( place , performance.now() );
+			await this.look( me , ask , [ account ] );
+		};
 		const done = this.asking.then( work );
 		this.asking = done.catch( () => {} );
 		return done;
@@ -84,7 +101,9 @@ const Trust = {
 			await this.note( id , one.newest );
 			const { went } = said.get( id ) ?? {};
 			// Also for one that was only looked up on the way, as it is not asked for again.
-			if ( went ) one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
+			if ( !went ) continue;
+			one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
+			one.stands = Went.standsFor( went , one.same );
 		}
 		for ( const id of ids ) if ( !found.has( id ) ) this.accounts.delete( `${me} ${id}` );
 	},
@@ -94,7 +113,8 @@ const Trust = {
 	// others gives the accounts that another person has now, with what was known.
 	async others( me , found ) {
 		const all = await Promise.all( [ ...found ].filter( ( [ id , { first } ] ) => first && id !== me ).map( async ( [ id , one ] ) => [ one , await Firsts.of( "persons" , id ) ] ) );
-		return new Map( all.filter( ( [ one , before ] ) => before && before.person !== this.whose( one ) ) );
+		// Somebody can have given it to the person whom their sign-in was merged with.
+		return new Map( all.filter( ( [ one , before ] ) => before && before.person !== this.whose( one ) && !one.givers?.has( before.person ) ) );
 	},
 
 	whose( { isOwner , person } ) {
@@ -103,7 +123,7 @@ const Trust = {
 
 	async keepWhose( one ) {
 		const [ before , isSure ] = [ await Firsts.of( "persons" , one.account ) , one.state !== "new" ];
-		if ( !before || isSure && !before.isSure ) await Firsts.keep( "persons" , one.account , { person: this.whose( one ) , isSure } );
+		if ( !before || isSure && ( !before.isSure || before.person !== this.whose( one ) ) ) await Firsts.keep( "persons" , one.account , { person: this.whose( one ) , isSure } );
 	},
 
 	// own gives the keys of one's own account. They come out of its own secret, whatever the host
@@ -120,14 +140,17 @@ const Trust = {
 		try {
 			const texts = isOwner ? await this.ownerChain( item.texts , root ) : await this.chain( item.texts , person );
 			if ( texts.length === 0 ) return { ...this.nobody() , person };
-			const keys = await this.keysOf( id , item.keys , texts );
+			const held = item.went ? await Went.heldBy( id , person , item.went , item.keys , root ) : null;
+			const keys = await this.keysOf( id , item.keys , held?.texts ?? texts );
 			const { number , hash: first } = texts[ 0 ];
 			// Every account gets a new key along with each new one of its person, so the host cannot leave out
 			// the newest.
 			const last = texts.at( -1 ).number;
-			if ( keys.size > 0 && !keys.has( last ) ) throw new CannotOpen();
+			// One that came back has the newest key from before until its person makes another one.
+			const newest = Math.max( last , held?.last ?? 0 );
+			if ( keys.size > 0 && !keys.has( newest ) ) throw new CannotOpen();
 			const hashes = new Map( texts.map( ( one ) => [ one.number , one.hash ] ) );
-			return { person , isOwner , keys , newest: keys.size > 0 ? last : 0 , state: isOwner ? "vouched" : "new" , first , number , last , hashes };
+			return { person , isOwner , keys , newest: keys.size > 0 ? newest : 0 , state: isOwner ? "vouched" : "new" , first , number , last , hashes , ...held && { givers: held.people } };
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
 			console.error( error );
@@ -243,6 +266,18 @@ const Trust = {
 		let first = from;
 		while ( first > 0 && all[ first ].previous === all[ first - 1 ].hash ) first--;
 		return all.slice( first );
+	},
+
+	// behind gives the accounts that were merged into one that was looked up. With `isEver` it has those
+	// too that were taken apart, because what was signed until then still counts.
+	behind( me , account , isEver = false ) {
+		const all = this.accounts.get( `${me} ${account}` )?.stands ?? [];
+		return isEver ? all : all.filter( ( { is_over } ) => !is_over );
+	},
+
+	// isSelf says whether an account is one's own, or was merged into that.
+	isSelf( me , account ) {
+		return account === me || this.behind( me , me ).some( ( one ) => one.account === account );
 	},
 
 	// keysOf gives the keys of an account that the person signed.

@@ -26,7 +26,7 @@ use crate::collections::Collection;
 use crate::encryption::{ DocChange , SignPublicKey , Uuid , WRAPPED_KEY_SIZE };
 use crate::json::Json;
 use crate::links;
-use crate::lists::{ self , Heritage , SealedSecret , Under };
+use crate::lists::{ self , Heritage , SealedSecret , Sight , Under };
 use crate::people::Instance;
 use crate::room::Asker;
 use crate::store::{ CARRIED , COPIES , DOC_IDS , DOC_META , Tx };
@@ -333,7 +333,7 @@ impl Docs {
 			let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { return Ok( None ) };
 			let Some( sealed ) = &meta.sealed else { return Ok( None ) };
 			let body = tx.body( &place )?.context( "a doc has no body" )?;
-			let mut shown = describe( &meta , doc , false );
+			let mut shown = describe( &Sight::new( tx , meta.owner ) , &meta , doc , false )?;
 			shown.insert( "by".to_owned() , meta.by.into() );
 			shown.insert( "deleted".to_owned() , meta.says_deleted().into() );
 			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body , false ) );

@@ -88,7 +88,8 @@ pub( crate ) fn may_add( sight: &Sight , role: Role , names: Option<&[ String ]>
 /// Whether an account decides who else can use a doc.
 pub( super ) fn may_share( sight: &Sight , doc: &Meta ) -> Result<bool> {
 	let own = super::rights( sight , doc )?;
-	Ok( own.is_some_and( |own| own.manages || own.can == Can::Change && doc.owner == sight.account ) )
+	let Some( own ) = own else { return Ok( false ) };
+	Ok( own.manages || own.can == Can::Change && sight.is_own( doc.owner )? )
 }
 
 /// Finds a doc that is there, by its UUID.
@@ -341,7 +342,7 @@ impl Docs {
 			return Err( wrong().into() );
 		}
 		let is_owner = self.people.role_of( reach.account )? == Role::Owner;
-		let known = if is_owner { self.known_in( instance.id )? } else { HashMap::new() };
+		let known = if is_owner { self.known_in( &instance )? } else { HashMap::new() };
 		instance.database.view( |tx| {
 			let mut items = Vec::new();
 			for one in &wanted {
@@ -363,9 +364,17 @@ impl Docs {
 	}
 
 	/// The accounts of an instance, with the numbers of their newest keys.
-	fn known_in( &self , instance: Uuid ) -> Result<HashMap<Uuid , Option<u64>>> {
-		let all = self.people.others_in( instance , false )?;
-		Ok( all.into_iter().map( |one| ( one.id , one.key_number ) ).collect() )
+	fn known_in( &self , instance: &Instance ) -> Result<HashMap<Uuid , Option<u64>>> {
+		let all = self.people.others_in( instance.id , false )?;
+		let mut known: HashMap<_ , _> =
+			all.into_iter().map( |one| ( one.id , one.key_number ) ).collect();
+		// Lists go on naming an account that was merged, and the one that stands for it opens them with
+		// its keys.
+		for account in instance.database.view( lists::merged )?.into_keys() {
+			let keys = self.people.account_keys( account )?;
+			known.insert( account , keys.map( |keys| keys.number ) );
+		}
+		Ok( known )
 	}
 
 	/// Whoever signs a list, with what they are in the instance.
@@ -394,7 +403,7 @@ impl Docs {
 			return Err( wrong().into() );
 		}
 		let from = self.signer( reach , &instance )?;
-		let known = self.known_in( instance.id )?;
+		let known = self.known_in( &instance )?;
 		instance.database.update( |tx| {
 			let mut size = 0;
 			for change in [ &out , &into ] {
@@ -424,7 +433,7 @@ impl Docs {
 		let instance = self.instance( reach )?;
 		let change = lists::Change::read( input )?;
 		let from = self.signer( reach , &instance )?;
-		let known = self.known_in( instance.id )?;
+		let known = self.known_in( &instance )?;
 		let ( group , size , list ) = ( change.group() , change.size() , change.id() );
 		let share = shares::read_what( reach , &instance , input , list )?;
 		let ( done , new ) = instance.database.update( |tx| {
@@ -444,7 +453,7 @@ impl Docs {
 				|| Ok( BTreeSet::new() ) ,
 				|_| {
 					let mut new = lists::accounts_in( tx , list )?;
-					let old = lists::people_on( tx , &had )?;
+					let old = lists::fronts( tx , lists::people_on( tx , &had )? )?;
 					new.retain( |account| *account != reach.account && !old.contains( account ) );
 					anyhow::Ok( new )
 				} ,
@@ -469,7 +478,7 @@ impl Docs {
 	pub( crate ) fn lists_to_tell( &self , now: Timestamp ) -> Result<Vec<Thing>> {
 		let mut found = Vec::new();
 		for instance in self.people.instances() {
-			let known = self.known_in( instance.id )?;
+			let known = self.known_in( &instance )?;
 			for account in known.keys() {
 				let waits =
 					instance.database.view( |tx| lists::waits_for( tx , *account , &known ) )?;
@@ -506,7 +515,7 @@ impl Docs {
 					.map( |one| ( one.id , one.role > Role::Viewer , one.role >= Role::Admin ) )
 					.collect() ,
 			});
-		let known: HashMap<_ , _> = others.iter().map( |one| ( one.id , one.key_number ) ).collect();
+		let known = self.known_in( &instance )?;
 		let coming = self.people.coming_to( instance.id )?;
 		instance.database.view( |tx| {
 			let is_owner = role == Role::Owner;

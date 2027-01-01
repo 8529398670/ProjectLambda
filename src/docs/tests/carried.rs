@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::sealed::{ A , Shell };
 use super::*;
 use crate::carry::SignedIn;
-use crate::carry::went::{ Kind , Text , Ways , Went , place_of };
+use crate::carry::went::{ Firsts , Kind , Text , Ways , Went , place_of };
 use crate::docs::check::check_all;
 use crate::store::{ ACTION_NOTES , ACTIONS , COPIES , DOC_META , WENT , WriteTx };
 
@@ -78,7 +78,9 @@ fn what_was_signed_elsewhere_is_checked_there() {
 	assert_eq!( wrong( &shell , &Ways::default() ) , [ "action_parts" , "copies" ] );
 
 	let text = |kind , from , to| {
-		let text = Text { kind , from , to , number: 1 , previous: None };
+		let keys =
+			( kind == Kind::Person ).then( || Firsts { from: String::new() , to: String::new() } );
+		let text = Text { kind , from , to , number: 1 , previous: None , keys };
 		Went { text: serde_json::to_string( &text ).unwrap() , signatures: Vec::new() }
 	};
 	let ways = |went: Went| {

@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::feed::{ Lost , lose };
+use super::stands::{ acts_as , with_behind };
 use super::store::{
 	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , newest , opens , pair ,
 	version_place ,
@@ -143,16 +144,19 @@ impl Change {
 			.map_err( |_| Failure::bad_signature() )?;
 		let before = newest( tx , list.id )?;
 		let old = before.as_ref().map( |( _ , old , version )| ( old , version.text.as_str() ) );
-		list.follows( old , signer , from.is_owner ).map_err( Failure::from )?;
+		// The list can name an account that was merged into this one.
+		let as_whom = old.map( |( old , _ )| acts_as( tx , old , signer , false ) ).transpose()?;
+		let as_whom = as_whom.unwrap_or( signer );
+		list.follows( old , as_whom , from.is_owner ).map_err( Failure::from )?;
 		let old = old.map( |( old , _ )| old );
-		let is_leaving = old.is_some_and( |old| list.is_leaving( old , signer ) );
+		let is_leaving = old.is_some_and( |old| list.is_leaving( old , as_whom ) );
 		let is_everyone = list.id == from.everyone;
 		if from.is_viewer && !is_leaving {
 			return Err( Failure::read_only().into() );
 		}
 		// Whoever only takes themself off brings nothing for the ones who stay.
 		if is_leaving
-			&& !old.is_some_and( |old| old.is_managed_by( signer ) )
+			&& !old.is_some_and( |old| old.is_managed_by( as_whom ) )
 			&& ( !keys.is_empty() || name.is_some() )
 		{
 			return Err( Failure::from( Wrong::NotAllowed ).into() );
@@ -166,7 +170,7 @@ impl Change {
 			return Err( Failure::bad_list( "Nobody can change this list." ).into() );
 		}
 		// The owner gives a list to somebody only when all who managed it are gone.
-		if let Some( old ) = old.filter( |old| !old.is_managed_by( signer ) && !is_leaving )
+		if let Some( old ) = old.filter( |old| !old.is_managed_by( as_whom ) && !is_leaving )
 			&& old.accounts().any( |id| old.is_managed_by( id ) && known.contains_key( &id ) )
 		{
 			return Err( Failure::from( Wrong::NotAllowed ).into() );
@@ -176,6 +180,7 @@ impl Change {
 		let was_on = |who: Who| {
 			old.is_some_and( |old| old.members.iter().any( |one| one.who() == Some( who ) ) )
 		};
+		let own = with_behind( tx , signer )?;
 		for member in &list.members {
 			let Some( who ) = member.who() else { continue };
 			let newest_key = match who {
@@ -194,8 +199,8 @@ impl Change {
 					let missing = || Failure::bad_list( "A group on the list is not there." );
 					let ( head , group ) = group.ok_or_else( missing )?;
 					// Nobody learns of a group that they are not in.
-					let is_near =
-						head.gone.is_none() && ( group.has( signer ) || id == from.everyone );
+					let is_near = head.gone.is_none()
+						&& ( own.iter().any( |one| group.has( *one ) ) || id == from.everyone );
 					if !was_on( who ) && !is_near {
 						return Err( missing().into() );
 					}
@@ -414,7 +419,7 @@ pub( crate ) fn has_over( tx: &Tx , now: Timestamp ) -> Result<bool> {
 ///
 /// Those of the disk.
 pub( crate ) fn mark_renewed( tx: &WriteTx , account: Uuid , now: Timestamp ) -> Result<()> {
-	for ( _ , id ) in super::feed::of_account( tx , account )? {
+	for ( _ , id ) in super::feed::alone( tx , account )? {
 		let Some( ( head , list ) ) = find( tx , id )? else { continue };
 		if !head.is_hosts && head.gone.is_none() && list.accounts().any( |one| one == account ) {
 			mark_due( tx , id , now )?;
@@ -430,7 +435,7 @@ pub( crate ) fn mark_renewed( tx: &WriteTx , account: Uuid , now: Timestamp ) ->
 ///
 /// Those of the disk.
 pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid , now: Timestamp ) -> Result<()> {
-	for ( _ , id ) in super::feed::of_account( tx , account )? {
+	for ( _ , id ) in super::feed::alone( tx , account )? {
 		tx.delete( LIST_KEYS , &pair( id , account ) )?;
 		tx.delete( LISTS_OF , &pair( account , id ) )?;
 		mark_due( tx , id , now )?;

@@ -46,6 +46,7 @@ use crate::encryption::{
 	unwrap_file_key , wrap_file_key ,
 };
 use crate::json::Json;
+use crate::lists;
 use crate::log;
 use crate::log::caught;
 use crate::people::{ Instance , People };
@@ -217,7 +218,8 @@ impl Attached {
 	/// How much an account can still store, without counting one file. The owner can store all
 	/// that fits.
 	fn room_of( &self , tx: &Tx , reach: &Reach , but: Uuid ) -> Result<Option<u64>> {
-		let own = find( tx , but )?.filter( |one| one.account == reach.account );
+		let own = lists::with_behind( tx , reach.account )?;
+		let own = find( tx , but )?.filter( |one| own.contains( &one.account ) );
 		self.people.storage_left( tx , reach.account , own.map_or( 0 , |one| one.size ) )
 	}
 
@@ -958,7 +960,8 @@ impl Attached {
 ///
 /// Those of the disk.
 pub( crate ) fn size_of_files( tx: &Tx , account: Uuid ) -> Result<u64> {
-	let own = tx.all::<Record>( FILES )?.into_iter().filter( |( _ , one )| one.account == account );
+	let own = lists::with_behind( tx , account )?;
+	let own = tx.all::<Record>( FILES )?.into_iter().filter( |( _ , one )| own.contains( &one.account ) );
 	Ok( own.map( |( _ , one )| one.size ).sum() )
 }
 

@@ -155,7 +155,14 @@ impl List {
 			return Err( Wrong::List( "The list does not follow the one before." ) );
 		}
 		old.signer()?.check( &statement , signature )?;
-		if self.key_number != old.key_number + u64::from( self.sign != old.sign ) {
+		// It can be more than one higher: when two people become one, their keys go on with a number that
+		// neither of them had.
+		let is_right = if self.sign == old.sign {
+			self.key_number == old.key_number
+		} else {
+			self.key_number > old.key_number
+		};
+		if !is_right {
 			return Err( Wrong::List( "The number of the key is not right." ) );
 		}
 		Ok( () )

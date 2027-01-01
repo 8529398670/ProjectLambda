@@ -137,7 +137,7 @@ class Looked {
 		// It is not known yet which UUID the doc will have.
 		const item = known ? { ...known.item } : { id , uuid: id , revision: 0 , mode: this.collection.new_docs , owner: this.account , created_at: at };
 		Object.assign( item , { revision: item.revision + 1 , changed_at: at } );
-		if ( item.list ) item.by = this.account;
+		if ( item.list ) item.by = this.account; else delete item.by;
 		if ( input.delete_at !== undefined && [ "docs.create" , "docs.set" ].includes( verb ) ) item.delete_at = input.delete_at;
 		this.made.set( id , verb === "docs.delete" ? null : { item , made: data } );
 		if ( verb === "docs.set" || verb === "docs.replace" ) more.created = !known;

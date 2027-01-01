@@ -758,8 +758,11 @@ impl Docs {
 		let known = Position::read( key , id , reach.account , Some( given ) )?;
 		let newest = Collection::state( tx , id )?.newest_change;
 		// The host was put back to an earlier time, so the browser cannot go on from there.
-		let is_ahead = known.change > newest;
-		let mut at = if is_ahead { Position::default() } else { known };
+		// It hears of what came with a merge, or went when that was taken apart, as if it was new here.
+		let since = lists::since( tx , reach.account )?;
+		let is_ahead = known.change > newest || known.joined < since && !given.is_empty();
+		let start = Position { joined: since , ..Position::default() };
+		let mut at = if is_ahead || given.is_empty() { start } else { known };
 		let mut lists = Vec::new();
 		for ( joined , list ) in lists::of_account( tx , reach.account )? {
 			let prefix = [ list.as_bytes() , id.as_bytes() ].concat();
@@ -783,8 +786,10 @@ impl Docs {
 			closed: 0 ,
 			permits: Permits::default() ,
 		};
-		let own = [ reach.account.as_bytes() , id.as_bytes() ].concat();
-		let mut feeds = vec![ ( DOC_CHANGES , id.as_bytes().to_vec() ) , ( LOST , own ) ];
+		let mut feeds = vec![ ( DOC_CHANGES , id.as_bytes().to_vec() ) ];
+		for account in lists::with_behind( tx , reach.account )? {
+			feeds.push( ( LOST , [ account.as_bytes() , id.as_bytes() ].concat() ) );
+		}
 		let is_known = |joined: &u64| *joined <= at.joined;
 		feeds.extend(
 			lists.iter()
@@ -892,10 +897,24 @@ impl Part<'_> {
 		}
 	}
 
+	/// Whether somebody gets to what they lost in another way, or again.
+	fn is_kept( &self , lost: &lists::Lost ) -> Result<bool> {
+		if let Some( list ) = lost.list {
+			let there = lists::of_account( self.tx , self.call.reach()?.account )?;
+			return Ok( there.iter().any( |( _ , one )| *one == list ) );
+		}
+		let Some( doc ) = lost.doc else { return Ok( false ) };
+		let meta: Option<Meta> = self.tx.get( DOC_META , &doc_place( self.collection.id , doc ) )?;
+		Ok( meta.map( |meta| knows( &self.sight , &meta ) ).transpose()?.unwrap_or_default() )
+	}
+
 	/// Adds what one change was about. It says whether there was room for that.
 	fn add( &mut self , number: u64 , bucket: Bucket , place: &[ u8 ] ) -> Result<bool> {
 		if bucket == LOST {
 			let lost: lists::Lost = self.tx.get( LOST , place )?.context( "it was just there" )?;
+			if self.is_kept( &lost )? {
+				return Ok( true );
+			}
 			let doc = lost.doc.map( |doc| ( "uuid" , doc.into() ) );
 			let list = lost.list.map( |list| ( "list" , list.into() ) );
 			self.lost.push( Json::object( doc.into_iter().chain( list ) ) );
@@ -933,7 +952,7 @@ impl Part<'_> {
 			return Ok( true );
 		}
 		let is_key = self.call.caller.kind() == Kind::Key;
-		let mut shown = describe( &meta , doc , hides );
+		let mut shown = describe( &self.sight , &meta , doc , hides )?;
 		shown.insert( "change".to_owned() , number.into() );
 		shown.extend( describe_gone( &meta ) );
 		if is_key && meta.gone.is_none() && meta.sealed.is_some() {
@@ -1079,7 +1098,11 @@ pub( super ) fn show_under( under: Under ) -> Json {
 	])
 }
 
-pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote ) -> Json {
+pub( super ) fn show_note(
+	Numbered { part , .. }: &Numbered ,
+	note: &SealedNote ,
+	other: Option<Uuid> ,
+) -> Json {
 	let ( before , after ) = part.delete_at;
 	let delete_at = Json::object( [ ( "before" , before.into() ) , ( "after" , after.into() ) ] );
 	let parts = [
@@ -1098,10 +1121,12 @@ pub( super ) fn show_note( Numbered { part , .. }: &Numbered , note: &SealedNote
 		let before = part.before.and_then( |before| before.by );
 		[ ( "list" , show_under( under ) ) , ( "by" , by.into() ) , ( "changed_by" , before.into() ) ]
 	});
+	// Without a list it is of the account itself, or of one that was merged with it.
+	let other = other.filter( |_| note.list.is_none() ).map( |by| ( "by" , by.into() ) );
 	let lambda = note.lambda.as_ref().map( |key| ( "lambda" , key.as_str().into() ) );
 	let right = note.right.map( |key| ( "right" , key.into() ) );
 	let signed_in = note.signed_in.as_ref().map( |place| ( "signed_in" , place.to_json() ) );
-	let signer = permit.into_iter().chain( lambda ).chain( right ).chain( signed_in );
+	let signer = permit.into_iter().chain( lambda ).chain( right ).chain( signed_in ).chain( other );
 	Json::object( parts.into_iter().chain( signer ).chain( list.into_iter().flatten() ) )
 }
 

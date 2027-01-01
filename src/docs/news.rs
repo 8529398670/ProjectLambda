@@ -122,6 +122,7 @@ impl Docs {
 			let change = Collection::state( tx , collection.id )?.newest_change;
 			let lists = lists::of_account( tx , reach.account )?;
 			let joined = lists.last().map_or( 0 , |( joined , _ )| *joined );
+			let joined = joined.max( lists::since( tx , reach.account )? );
 			let at = Position { change , joined , within: 0 };
 			Ok( at.show( &instance.keys.records , collection.id , reach.account ) )
 		})

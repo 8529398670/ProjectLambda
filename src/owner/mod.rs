@@ -347,6 +347,11 @@ pub( crate ) fn read_place( place: &[ u8 ] ) -> Result<( Uuid , u64 )> {
 	Ok( ( Uuid::from_slice( account )? , u64::from_be_bytes( number.try_into()? ) ) )
 }
 
+/// Whether whoever it is has sealed keys of an account.
+pub( crate ) fn has_keys( tx: &Tx , whose: Whose , account: Uuid ) -> Result<bool> {
+	Ok( !tx.places( whose.keys() , &whose.place( account.as_bytes() ) , None , 1 )?.is_empty() )
+}
+
 /// Deletes the keys of an account.
 pub( crate ) fn forget_account( tx: &WriteTx , whose: Whose , account: Uuid ) -> Result<()> {
 	tx.delete_all( whose.keys() , &whose.place( account.as_bytes() ) )?;

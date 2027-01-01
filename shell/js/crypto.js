@@ -44,6 +44,7 @@ const Crypt = {
 		"key.subkeys": [ "uuid" , "uuid" , "number" , "uuid" ],
 		"client.key": [ "text" ],
 		"carry.copy": [ "uuid" , "number" , "uuid" ],
+		"merge.key": [ "uuid" , "uuid" , "number" ],
 	},
 	signed: {
 		"owner.list": [ "text" ],
@@ -67,6 +68,7 @@ const Crypt = {
 		"encryption.pick": [ "text" ],
 		"link.text": [ "text" ],
 		"merged.into": [ "text" ],
+		"merge.yes": [ "uuid" , "hash" ],
 		"carry.part": [ "uuid" , "number" , "uuid" , "hash" ],
 		"copy.offer": [ "uuid" , "uuid" , "uuid" , "text" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],

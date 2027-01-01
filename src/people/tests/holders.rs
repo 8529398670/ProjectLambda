@@ -363,6 +363,78 @@ fn a_new_owner_secret_needs_everything_again() {
 	assert_eq!( host.count( ACCOUNT_KEYS ) , 2 );
 }
 
+/// Two people can become one, whose next key then has a number that neither of them had.
+#[ test ]
+fn the_number_of_a_key_only_goes_up() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let mut owner = Owner::set_up( &host );
+	let key = SignKey::random();
+	let holders = json!( [ owner.device.record() , owner.recovery.record() ] );
+	let with = |owner: &Owner , number: u64 , of_account: u64| {
+		let mut next = owner.next( &[ &owner.device , &owner.recovery ] );
+		next[ "sign" ] = text_of( key.public().as_bytes() ).into();
+		next[ "key_number" ] = number.into();
+		let old = json!( { "id": owner.account , "number": 1 , "key": SEALED } );
+		let accounts = json!( [ old , account( &key , &owner.account , of_account ) ] );
+		signed( &owner.key , &next , &holders , &accounts )
+	};
+	for ( number , of_account ) in [ ( 0 , 1 ) , ( 1 , 2 ) , ( 7 , 8 ) , ( 7 , 0 ) ] {
+		let input = with( &owner , number , of_account );
+		assert_eq!( owner.save( &host , &input ) , "bad_input" , "{number} {of_account}" );
+	}
+	let input = with( &owner , 7 , 7 );
+	assert_eq!( owner.save( &host , &input ) , "" );
+	assert_eq!( host.count( ACCOUNT_KEYS ) , 2 );
+}
+
+/// Each key of an account was signed by whoever had the account then.
+#[ test ]
+fn an_account_can_have_had_somebody_else() {
+	let folder = TempDir::new().unwrap();
+	let host = Host::open( &folder );
+	let [ one , other , stranger , account_id ] = [ 1 , 2 , 3 , 4 ].map( |id| Uuid( [ id; 16 ] ) );
+	let keys = [ one , other , stranger ].map( |person| ( person , SignKey::random() ) );
+	let lists = keys.iter().map( |( id , key )| ( Whose::Person( *id ) , vec![ key.public() ] ) ).collect();
+	let wrong = || {
+		let mut found = Vec::new();
+		let signed = host.people.database.view( |tx| {
+			let now = |_| Ok( Whose::Person( other ) );
+			crate::people::signers( tx , &lists , now , |problem| found.push( problem ) )
+		});
+		( signed.unwrap().len() , found.len() )
+	};
+	let save = |number: u64 , key: &SignKey| {
+		let made = account( key , &account_id.to_string() , number );
+		let part = |name: &str| made[ name ].as_str().unwrap().to_owned();
+		let public = SignedText { text: part( "public" ) , signature: part( "signature" ) };
+		let place = crate::owner::place_of( account_id , number );
+		host.people
+			.database
+			.update( |tx| tx.put( crate::store::ACCOUNT_PUBLIC , &place , &public ) )
+			.unwrap();
+	};
+	save( 1 , &keys[ 0 ].1 );
+	save( 5 , &keys[ 1 ].1 );
+	// The host cannot just say that somebody else had it.
+	assert_eq!( wrong() , ( 1 , 1 ) );
+
+	let text = json!( {
+		"kind": "person" , "from": one , "to": other , "number": 1 , "previous": null ,
+		"keys": { "from": "" , "to": "" } ,
+	});
+	let went = json!( {
+		"text": text.to_string() ,
+		"signatures": [ { "account": account_id , "key_number": 1 , "signature": "" } ] ,
+	});
+	let place = crate::carry::went::place_of( one , 1 );
+	host.people.database.update( |tx| tx.put( crate::store::WENT , &place , &went ) ).unwrap();
+	assert_eq!( wrong() , ( 2 , 0 ) );
+	// Somebody whom no text names had nothing to do with it.
+	save( 2 , &keys[ 2 ].1 );
+	assert_eq!( wrong() , ( 2 , 1 ) );
+}
+
 #[ test ]
 fn a_holder_signs_in() {
 	let folder = TempDir::new().unwrap();

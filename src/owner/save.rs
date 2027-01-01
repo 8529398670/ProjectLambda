@@ -240,8 +240,7 @@ impl Change {
 			}
 		}
 
-		let first = if old.is_none() { first } else { 1 };
-		self.save_accounts( tx , new_secret , first , put_public )?;
+		self.save_accounts( tx , new_secret , put_public )?;
 		tx.put( whose.lists() , &whose.place( &self.list.number.to_be_bytes() ) , &self.version )?;
 		Ok( new_secret )
 	}
@@ -250,7 +249,6 @@ impl Change {
 		&self ,
 		tx: &WriteTx ,
 		new_secret: bool ,
-		first: u64 ,
 		put_public: impl Fn( Uuid , &str , &str ) -> Result<bool> ,
 	) -> Result<()> {
 		let wrong = |problem| Err( Failure::bad_input( "accounts" , problem ).into() );
@@ -264,8 +262,7 @@ impl Change {
 		}
 		let mut signed = BTreeSet::new();
 		for one in &self.accounts {
-			let last = newest.get( &one.account ).copied().unwrap_or( first - 1 );
-			if one.number == 0 || one.number > last + 1 {
+			if one.number == 0 || one.number > self.list.key_number {
 				return wrong( "The number of an account's key is not right." );
 			}
 			let is_old = kept.remove( &( one.account , one.number ) );

@@ -89,9 +89,9 @@ const CollectionList = {
 	// settings alone do not let it, because the host could change those.
 	async mode( one , { id: account , name , mode } ) {
 		const heading = [ Text.get( "ask.mode_heading" ) , one.accounts.length > 1 && name ].filter( Boolean ).join( " · " );
-		const page = { instance: one.instance , me: { id: account } };
-		let found;
+		let [ page , found ] = [];
 		try {
+			page = await Page.openAccount( account );
 			found = await Docs.modeOf( page , { id: one.id , mode } );
 		} catch ( error ) {
 			if ( error.code !== "docs_closed" ) throw error;

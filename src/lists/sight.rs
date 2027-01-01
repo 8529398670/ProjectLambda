@@ -7,6 +7,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use jiff::Timestamp;
 
+use super::stands::{ Stands , acts_as , all };
 use super::store::{ Heirs , everyone , find , has_key , heirs_of , opens };
 use super::text::{ Can , Kind , List , Rights , Who };
 use crate::encryption::Uuid;
@@ -22,6 +23,8 @@ pub( crate ) struct Sight<'a> {
 	lists: RefCell<HashMap<Uuid , Option<Rc<List>>>> ,
 	rights: RefCell<HashMap<Uuid , Option<Found>>> ,
 	link: OnceCell<Option<links::Shown>> ,
+	/// The accounts that were merged, with those that stand for them.
+	stands: OnceCell<Vec<( Uuid , Stands )>> ,
 }
 
 /// The rights in one list.
@@ -41,7 +44,28 @@ const OLD: Rights = Rights { can: Can::Read , manages: false };
 impl<'a> Sight<'a> {
 	pub fn new( tx: &'a Tx , account: Uuid ) -> Self {
 		let ( lists , rights ) = ( RefCell::default() , RefCell::default() );
-		Self { tx , account , now: trusted_now() , lists , rights , link: OnceCell::new() }
+		let ( link , stands ) = ( OnceCell::new() , OnceCell::new() );
+		Self { tx , account , now: trusted_now() , lists , rights , link , stands }
+	}
+
+	/// The accounts that were merged and not taken apart since.
+	fn stands( &self ) -> Result<impl Iterator<Item = &( Uuid , Stands )>> {
+		if self.stands.get().is_none() {
+			let found = all( self.tx )?;
+			self.stands.get_or_init( || found );
+		}
+		Ok( self.stands.get().into_iter().flatten().filter( |( _ , one )| !one.is_over ) )
+	}
+
+	/// The account that stands for another one now, which mostly is that one.
+	pub fn front( &self , account: Uuid ) -> Result<Uuid> {
+		let found = self.stands()?.find( |( id , _ )| *id == account );
+		Ok( found.map_or( account , |( _ , one )| one.into ) )
+	}
+
+	/// Whether something of an account is this one's.
+	pub fn is_own( &self , account: Uuid ) -> Result<bool> {
+		Ok( account == self.account || self.front( account )? == self.account )
 	}
 
 	/// The newest version of a list.
@@ -63,8 +87,12 @@ impl<'a> Sight<'a> {
 			// A link is on no list, also not on that of everybody. It shows one, for as long as its
 			// maker manages that.
 			if let Some( shown ) = self.link()? {
-				let is_shown =
-					shown.is_some_and( |( list_id , by )| list_id == id && list.is_managed_by( by ) );
+				let is_shown = match shown {
+					Some( ( shown , by ) ) if shown == id => {
+						list.is_managed_by( acts_as( self.tx , &list , by , false )? )
+					}
+					_ => false ,
+				};
 				found = is_shown.then_some( Found {
 					rights: Rights { can: Can::Read , manages: false } ,
 					opens: true ,
@@ -78,33 +106,70 @@ impl<'a> Sight<'a> {
 					groups.insert( group.id , group );
 				}
 			}
-			let group = |id| groups.get( &id ).map( |group| &**group );
-			let mut own = list.rights( self.account , self.now , group );
-			// A new account is in the group of everybody at once. Only the secret has to wait until
-			// a browser gives it.
-			if let Some( everyone ) = everyone( self.tx )? {
-				let can = if id == everyone {
-					Some( Can::Change )
-				} else {
-					list.what_can( Who::Group( everyone ) , self.now )
-				};
-				if let Some( can ) = can.filter( |_| {
-					!groups.get( &everyone ).is_some_and( |one| one.has( self.account ) )
-						&& !list.has( self.account )
-				}) {
-					let rights = own.unwrap_or( Rights { can , manages: false } );
-					own = Some( Rights { can: rights.can.max( can ) , ..rights } );
-				}
-			}
-			if let Some( rights ) = own {
-				found = Some( Found { rights , opens: opens( self.tx , &list , self.account )? } );
-			} else if let Some( heirs ) = heirs_of( self.tx , id )? {
-				let opens = self.inherits( &list , &heirs , group )?;
-				found = opens.map( |opens| Found { rights: OLD , opens } );
+			found = self.alone( &list , &groups , self.account )?;
+			let behind = self.stands()?.filter( |( _ , one )| one.into == self.account );
+			for ( account , Stands { takes_more , .. } ) in behind {
+				let other = self.alone( &list , &groups , *account )?;
+				found = self.both( &list , ( found , other ) , *takes_more )?;
 			}
 		}
 		self.rights.borrow_mut().insert( id , found );
 		Ok( found )
+	}
+
+	/// What somebody may do who has two accounts on a list. Whoever managed it goes on with that if
+	/// nobody else does, or nobody could change the list any more.
+	fn both(
+		&self ,
+		list: &List ,
+		( one , other ): ( Option<Found> , Option<Found> ) ,
+		takes_more: bool ,
+	) -> Result<Option<Found>> {
+		let ( Some( one ) , Some( other ) ) = ( one , other ) else { return Ok( one.or( other ) ) };
+		let mut is_alone = one.rights.manages || other.rights.manages;
+		for account in list.accounts().filter( |id| list.is_managed_by( *id ) ) {
+			is_alone &= self.is_own( account )?;
+		}
+		let ( a , b ) = ( one.rights , other.rights );
+		let rights = if takes_more || is_alone {
+			Rights { can: a.can.max( b.can ) , manages: a.manages || b.manages }
+		} else {
+			Rights { can: a.can.min( b.can ) , manages: a.manages && b.manages }
+		};
+		Ok( Some( Found { rights , opens: one.opens || other.opens } ) )
+	}
+
+	/// The same for one account by itself.
+	fn alone(
+		&self ,
+		list: &List ,
+		groups: &HashMap<Uuid , Rc<List>> ,
+		account: Uuid ,
+	) -> Result<Option<Found>> {
+		let id = list.id;
+		let group = |id| groups.get( &id ).map( |group| &**group );
+		let mut own = list.rights( account , self.now , group );
+		// A new account is in the group of everybody at once. Only the secret has to wait until
+		// a browser gives it.
+		if let Some( everyone ) = everyone( self.tx )? {
+			let can = if id == everyone {
+				Some( Can::Change )
+			} else {
+				list.what_can( Who::Group( everyone ) , self.now )
+			};
+			if let Some( can ) = can.filter( |_| {
+				!groups.get( &everyone ).is_some_and( |one| one.has( account ) ) && !list.has( account )
+			}) {
+				let rights = own.unwrap_or( Rights { can , manages: false } );
+				own = Some( Rights { can: rights.can.max( can ) , ..rights } );
+			}
+		}
+		if let Some( rights ) = own {
+			return Ok( Some( Found { rights , opens: opens( self.tx , list , account )? } ) );
+		}
+		let Some( heirs ) = heirs_of( self.tx , id )? else { return Ok( None ) };
+		let opens = self.inherits( list , &heirs , account , group )?;
+		Ok( opens.map( |opens| Found { rights: OLD , opens } ) )
 	}
 
 	/// Whether the account gets to a list that came along from another place: none if it does not, and
@@ -113,9 +178,10 @@ impl<'a> Sight<'a> {
 		&self ,
 		list: &List ,
 		heirs: &Heirs ,
+		account: Uuid ,
 		group: impl Fn( Uuid ) -> Option<&'b List> ,
 	) -> Result<Option<bool>> {
-		if let Some( was ) = heirs.accounts.get( &self.account )
+		if let Some( was ) = heirs.accounts.get( &account )
 			&& list.rights( *was , self.now , group ).is_some()
 		{
 			return Ok( Some( opens( self.tx , list , *was )? ) );
@@ -155,7 +221,7 @@ impl<'a> Sight<'a> {
 	/// What it may do with a doc of this owner. Under a list, only the list counts. A sealed doc
 	/// is nothing to somebody who does not have the list's secret yet.
 	pub fn of( &self , owner: Uuid , list: Option<Uuid> , is_sealed: bool ) -> Result<Option<Rights>> {
-		let Some( list ) = list else { return Ok( ( owner == self.account ).then_some( OWN ) ) };
+		let Some( list ) = list else { return Ok( self.is_own( owner )?.then_some( OWN ) ) };
 		let found = self.find( list )?.filter( |found| found.opens || !is_sealed );
 		Ok( found.map( |found| found.rights ) )
 	}

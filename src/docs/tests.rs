@@ -37,6 +37,7 @@ mod keyed;
 mod links;
 mod lists;
 mod long_undo;
+mod merged;
 mod old;
 mod once;
 mod passed;

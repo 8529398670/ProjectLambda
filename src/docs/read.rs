@@ -218,8 +218,9 @@ pub( super ) fn size_of( doc: &Json ) -> u64 {
 	doc.to_string().len() as u64
 }
 
-/// Gives all that is known of a doc but what is in it. `hides` leaves out whose it is.
-pub( super ) fn describe( meta: &Meta , doc: Uuid , hides: bool ) -> Object {
+/// Gives all that is known of a doc but what is in it. `hides` leaves out whose it is. One of an
+/// account that was merged is shown as of the one that stands for it, with the one that signed it.
+pub( super ) fn describe( sight: &Sight , meta: &Meta , doc: Uuid , hides: bool ) -> Result<Object> {
 	let delete_at = meta.delete_at.map( |at| ( "delete_at".to_owned() , at.into() ) );
 	let parts = [
 		( "id" , meta.id.as_str().into() ) ,
@@ -231,8 +232,13 @@ pub( super ) fn describe( meta: &Meta , doc: Uuid , hides: bool ) -> Object {
 	]
 	.map( |( name , value ): ( &str , Json )| ( name.to_owned() , value ) );
 	let list = meta.list.map( |under| ( "list".to_owned() , show_under( under ) ) );
-	let owner = Some( ( "owner".to_owned() , meta.owner.into() ) );
-	let by = list.is_some().then( || ( "by".to_owned() , meta.by.into() ) );
-	let whose = owner.into_iter().chain( by ).filter( |_| !hides );
-	parts.into_iter().chain( delete_at ).chain( list ).chain( whose ).collect()
+	// Without a list only the one whose it is gets to see it.
+	let is_shared = list.is_some();
+	let whose = if is_shared { sight.front( meta.owner )? } else { sight.account };
+	let owner = Some( ( "owner".to_owned() , whose.into() ) );
+	let is_told = is_shared || meta.owner != whose;
+	let by = is_told.then( || ( "by".to_owned() , meta.signer().into() ) );
+	let side = meta.side.map( |side| ( "side".to_owned() , side.into() ) );
+	let whose = owner.into_iter().chain( by ).chain( side ).filter( |_| !hides );
+	Ok( parts.into_iter().chain( delete_at ).chain( list ).chain( whose ).collect() )
 }

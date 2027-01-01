@@ -551,8 +551,8 @@ pub struct Everyones {
 
 impl Everyones {
 	/// Those before a number.
-	pub fn new( tx: &Tx , app: Uuid , only: Option<Uuid> , number: Option<u64> ) -> Result<Self> {
-		let mut all = only.into_iter().collect::<Vec<_>>();
+	pub fn new( tx: &Tx , app: Uuid , only: Option<&[ Uuid ]> , number: Option<u64> ) -> Result<Self> {
+		let mut all = only.unwrap_or_default().to_vec();
 		let mut after = None::<Vec<u8>>;
 		while only.is_none() {
 			let found = tx.places( ACTIONS_BY , &[] , after.as_deref() , 1 )?;

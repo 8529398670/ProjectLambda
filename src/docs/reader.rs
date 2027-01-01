@@ -144,7 +144,9 @@ impl<'a> Reader<'a> {
 		body: &[ u8 ] ,
 		chosen: Option<&[ Path ]> ,
 	) -> Result<Option<Json>> {
-		let mut shown = describe( meta , doc , self.hides );
+		let whose = Sight::new( self.tx , meta.owner );
+		let sight = self.sight.as_ref().unwrap_or( &whose );
+		let mut shown = describe( sight , meta , doc , self.hides )?;
 		if let Some( sight ) = self.sight.as_ref().filter( |_| meta.list.is_some() )
 			&& let Some( own ) = rights( sight , meta )?
 		{

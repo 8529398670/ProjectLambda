@@ -1,5 +1,6 @@
 //! Apps that have an address of their own, and how a browser gets in there.
 
+use std::collections::{ BTreeMap , BTreeSet };
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -24,29 +25,30 @@ impl Apps {
 	/// its pages list. For any other app there is nothing.
 	pub( super ) fn way_in( &self , person: Uuid , app: &App ) -> Result<Vec<( &'static str , Json )>> {
 		let Some( address ) = &app.address else { return Ok( Vec::new() ) };
-		let mut accounts = Vec::new();
+		let names: BTreeSet<String> = app
+			.pages
+			.values()
+			.filter_map( |page| self.pieces().by_id( *page ) )
+			.flat_map( |page| page.collections.keys().cloned().collect::<Vec<_>>() )
+			.collect();
+		let mut accounts = BTreeMap::<Uuid , BTreeSet<Uuid>>::new();
 		for member in self.accounts_for( person , app )? {
-			let Some( instance ) = self.people.instance( member.instance ) else { continue };
-			let mut collections: Vec<Uuid> = app
-				.pages
-				.values()
-				.filter_map( |page| self.pieces().by_id( *page ) )
-				.flat_map( |page| page.collections.keys().cloned().collect::<Vec<_>>() )
-				.filter_map( |name| instance.collections.find( &name ) )
-				.map( |found| found.id )
-				.collect();
-			collections.sort_unstable();
-			collections.dedup();
-			let collections = collections.into_iter().map( Json::from ).collect();
-			accounts.push( Json::object( [
-				( "id" , member.id.into() ) ,
-				( "collections" , Json::List( collections ) ) ,
-			]));
+			// What was signed before a move or a merge opens with the keys of the account that it was then.
+			let before = self.people.before( person , member.id )?;
+			for ( account , instance ) in [ ( member.id , member.instance ) ].into_iter().chain( before ) {
+				let Some( instance ) = self.people.instance( instance ) else { continue };
+				let found = names.iter().filter_map( |name| instance.collections.find( name ) );
+				accounts.entry( account ).or_default().extend( found.map( |found| found.id ) );
+			}
 		}
+		let accounts = accounts.into_iter().map( |( id , collections )| {
+			let collections = collections.into_iter().map( Json::from ).collect();
+			Json::object( [ ( "id" , id.into() ) , ( "collections" , Json::List( collections ) ) ] )
+		});
 		Ok( vec![
 			( "id" , app.id.into() ) ,
 			( "address" , address.as_str().into() ) ,
-			( "accounts" , Json::List( accounts ) ) ,
+			( "accounts" , Json::List( accounts.collect() ) ) ,
 		])
 	}
 

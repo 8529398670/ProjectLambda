@@ -21,8 +21,8 @@ use crate::actions::{
 use crate::attached;
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::lists::Sight;
 use crate::lists::text::Can;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::room::{ Held , Share };
 use crate::store::{ DOC_META , Tx };
@@ -107,7 +107,8 @@ fn later(
 	let ( mut views , mut subjects , mut places ) = ( Vec::new() , Vec::new() , HashMap::new() );
 	let mut seen = Seen::new( tx , reach.account );
 	let mut is_outside = false;
-	let only = ( !is_everyones ).then_some( reach.account );
+	let own = [ reach.account ];
+	let only = ( !is_everyones ).then_some( own.as_slice() );
 	let mut all = Everyones::new( tx , reach.app , only , None )?;
 	while let Some( ( id , action ) ) = all.next( tx )? {
 		if action.last < moment.at {
@@ -223,7 +224,7 @@ impl<'a> Seen<'a> {
 		if self.can( part.collection , part.subject )?.is_none() {
 			return Ok( false );
 		}
-		if by == self.sight.account || matches!( part.subject , Subject::File( _ ) ) {
+		if self.sight.is_own( by )? || matches!( part.subject , Subject::File( _ ) ) {
 			return Ok( true );
 		}
 		let Some( list ) = part.list else { return Ok( false ) };
@@ -276,8 +277,12 @@ impl Docs {
 		let wrong = |_| Failure::bad_input( "account" , "account must be a UUID in lowercase." );
 		let account: Option<Uuid> =
 			input.optional_text( "account" )?.map( str::parse ).transpose().map_err( wrong )?;
+		// What was done by an account that was merged into another one, that one did.
+		let accounts = instance
+			.database
+			.view( |tx| account.map( |account| lists::with_behind( tx , account ) ).transpose() )?;
 		let is_wanted = |action: &Action| {
-			account.is_none_or( |account| action.account == account )
+			accounts.as_ref().is_none_or( |all| all.contains( &action.account ) )
 				&& action.app == reach.app
 				&& ( action.steps > 0 || action.is_outside )
 				&& from.is_none_or( |from| action.last >= from )
@@ -317,7 +322,7 @@ impl Docs {
 					}
 				}
 			} else {
-				let mut all = Everyones::new( tx , reach.app , account , before )?;
+				let mut all = Everyones::new( tx , reach.app , accounts.as_deref() , before )?;
 				while let Some( ( id , action ) ) = all.next( tx )? {
 					if is_wanted( &action ) && show( id , &action )? || clock.is_over() {
 						next = Some( action.number );
@@ -506,7 +511,7 @@ fn show_action(
 	let all = instance.collections.all();
 	let mut shown = Vec::new();
 	let ( mut docs , mut files ) = ( BTreeSet::new() , BTreeSet::new() );
-	let is_own = action.account == reach.account;
+	let is_own = seen.sight.is_own( action.account )?;
 	let ( mut shares , mut is_all ) = ( Vec::new() , action.parts <= COUNTED as u64 );
 	for one in actions::parts( tx , &seen.going , id , None , COUNTED )? {
 		if let Subject::Call( _ ) = one.part.subject {
@@ -556,7 +561,8 @@ fn show_action(
 					continue;
 				}
 				permits.add_note( tx , &note )?;
-				vec![ ( "note" , show_note( &one , &note ) ) ]
+				let other = Some( action.account ).filter( |by| *by != seen.sight.account );
+				vec![ ( "note" , show_note( &one , &note , other ) ) ]
 			}
 			Kept::File( _ ) | Kept::Call( _ ) | Kept::Schedule( _ ) => continue ,
 		};

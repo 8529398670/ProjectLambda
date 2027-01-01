@@ -109,7 +109,7 @@ impl Manage {
 	pub( super ) fn left_behind( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let instance = self.managed_instance( call , input , Rank::Admin )?;
 		let mut items = Vec::new();
-		for ( account , name , at ) in self.people().gone_from( instance.id )? {
+		for ( account , name , at ) in self.people().gone_from( &instance )? {
 			let left = self.engine.host().docs.count_left( &instance , account )?;
 			if docs_of( &left ) == 0 {
 				continue;
@@ -240,7 +240,7 @@ impl Manage {
 			let kind = if is_over { "place_ended" } else { "place_ends" };
 			add( kind , name , day.into() , Some( account ) );
 		}
-		for ( account , name , _ ) in self.people().gone_from( id )? {
+		for ( account , name , _ ) in self.people().gone_from( instance )? {
 			let left = match Docs::left_by( instance , account )? {
 				Some( left ) => left ,
 				// The host stopped before it could count.

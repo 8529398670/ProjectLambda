@@ -213,6 +213,7 @@ const Imports = {
 			const from = new Copy( collection , one.instance , page.me.id );
 			// It is not the one that this browser keeps.
 			from.loading = Promise.resolve();
+			from.ask = ( verb , input ) => Docs.ask( page , verb , input );
 			await from.open();
 			const isPlain = await Docs.isPlain( page , here );
 			let isAsked = isPlain;

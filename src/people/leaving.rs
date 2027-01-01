@@ -16,7 +16,7 @@ use super::passwords::forget_all_ways;
 use super::restoring::end_all_of;
 use super::roles::Role;
 use super::sessions::{ Way , help_read_in , still_signed_in };
-use super::{ Account , People , Person , looks , read_person };
+use super::{ Account , Instance , People , Person , looks , read_person };
 use crate::api_keys;
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -27,7 +27,7 @@ use crate::services;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , GONE_ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
 use crate::usage;
 use crate::wire::{ Call , Failure , Input , Reach };
-use crate::{ asking , carry , reports };
+use crate::{ asking , carry , lists , reports };
 
 /// How many days before an end date it is told.
 const SOON: i64 = 7;
@@ -321,11 +321,15 @@ impl People {
 		tx.put( GONE_ACCOUNTS , id.as_bytes() , &Gone { account , at: ( self.now )() } )
 	}
 
-	/// The accounts of an instance that were removed, with their names and when that was.
-	pub( crate ) fn gone_from( &self , instance: Uuid ) -> Result<Vec<( Uuid , String , Timestamp )>> {
+	/// The accounts of an instance that were removed, with their names and when that was. Those for which
+	/// another one stands left nothing behind.
+	pub( crate ) fn gone_from( &self , instance: &Instance ) -> Result<Vec<( Uuid , String , Timestamp )>> {
+		let merged = instance.database.view( lists::merged )?;
 		let all = self.database.view( |tx| tx.all::<Gone>( GONE_ACCOUNTS ) )?.into_iter();
-		all.filter( |( _ , gone )| gone.account.instance == instance )
-			.map( |( place , gone )| Ok( ( Uuid::from_slice( &place )? , gone.account.name , gone.at ) ) )
+		let all = all.filter( |( _ , gone )| gone.account.instance == instance.id );
+		let all =
+			all.map( |( place , gone )| Ok( ( Uuid::from_slice( &place )? , gone.account.name , gone.at ) ) );
+		all.filter( |one| !matches!( one , Ok( ( id , .. ) ) if merged.contains_key( id ) ) )
 			.collect()
 	}
 

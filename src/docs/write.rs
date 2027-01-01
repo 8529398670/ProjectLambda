@@ -601,6 +601,7 @@ impl Writer<'_> {
 			is_of_files: false ,
 			signed_in: None ,
 			arriving: None ,
+			side: None ,
 		}
 	}
 
@@ -882,7 +883,7 @@ impl Writer<'_> {
 		new.change = 0;
 		let mut could = match was {
 			Some( list ) => lists::accounts_in( self.tx , list )? ,
-			None => BTreeSet::from( [ old.owner ] ) ,
+			None => BTreeSet::from( [ self.sight.front( old.owner )? ] ) ,
 		};
 		// Whoever has a link looks at it too.
 		if let Some( list ) = was {
@@ -909,6 +910,16 @@ impl Writer<'_> {
 		// The owner can have changed its settings or removed it while this call waited.
 		if !self.instance.collections.is_current( collection ) {
 			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
+		}
+		// Whoever stands for the owner signed it with their own key. So it is theirs from then on, and
+		// the one before is kept for when the merge is taken apart.
+		if meta.sealed.is_some()
+			&& meta.list.is_none()
+			&& meta.owner != self.account
+			&& self.sight.is_own( meta.owner )?
+		{
+			meta.side.get_or_insert( meta.owner );
+			meta.owner = self.account;
 		}
 		if old.is_none() {
 			// Changes are always saved, also when a person has no room left.

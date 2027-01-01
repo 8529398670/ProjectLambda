@@ -7,8 +7,8 @@ use anyhow::Result;
 use super::{ Collection , Meta , doc_place , find , is_there , knows };
 use crate::encryption::Uuid;
 use crate::keeping::trusted_now;
-use crate::lists::Sight;
 use crate::lists::text::Who;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::store::{ DOC_META , Tx };
 
@@ -54,7 +54,7 @@ pub( crate ) fn what_keeps(
 		} else {
 			Some( by_list( &sight , &doc )? )
 		};
-		Ok( Some( ( doc.owner , kept ) ) )
+		Ok( Some( ( sight.front( doc.owner )? , kept ) ) )
 	})
 }
 
@@ -90,7 +90,7 @@ pub( crate ) fn who_can_share(
 				found.insert( account );
 			}
 		}
-		Ok( found )
+		lists::fronts( tx , found )
 	})
 }
 
@@ -104,7 +104,7 @@ fn by_list( sight: &Sight , doc: &Meta ) -> Result<Kept> {
 	for member in &list.members {
 		let is_over = |until: Option<jiff::Timestamp>| until.is_some_and( |until| until <= now );
 		let had = match member.who() {
-			Some( Who::Account( one ) ) => one == sight.account && is_over( member.until ) ,
+			Some( Who::Account( one ) ) => sight.is_own( one )? && is_over( member.until ) ,
 			Some( Who::Group( group ) ) => match sight.list( group )? {
 				Some( group ) => group.members.iter().any( |one| {
 					one.who() == Some( Who::Account( sight.account ) )

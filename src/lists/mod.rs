@@ -8,6 +8,7 @@ mod feed;
 mod groups;
 mod save;
 mod sight;
+mod stands;
 mod store;
 pub mod text;
 
@@ -24,6 +25,7 @@ pub( crate ) use groups::{
 };
 pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due , mark_renewed };
 pub( crate ) use sight::Sight;
+pub( crate ) use stands::{ fronts , merged , show as show_stands , since , with_behind };
 pub( crate ) use store::{ SealedSecret , accounts_in , allow_keys , find , read , signed_by };
 
 use serde::{ Deserialize , Serialize };

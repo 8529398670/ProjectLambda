@@ -125,7 +125,7 @@ const Sharing = {
 	// Nothing goes to anybody else in a group that only this person is in, so another one can have its name.
 	// The question comes when somebody gets into it.
 	sureOf( page , { me , lists } , members , groups = [] ) {
-		const isAlone = ( id ) => Called.hasTwin( id ) && lists?.newest( id )?.members.every( ( { account } ) => account === me );
+		const isAlone = ( id ) => Called.hasTwin( id ) && lists?.newest( id )?.members.every( ( { account } ) => account && lists.isMine( account ) );
 		return Called.sure( page , [ ...groups , ...members.map( ( { account , group } ) => account ?? group ).filter( ( id ) => id !== me && !isAlone( id ) ) ] );
 	},
 
@@ -306,7 +306,7 @@ const Sharing = {
 		const parts = [];
 		for ( const { id , members: wanted } of changes ) {
 			const { members } = await this.group( context , id );
-			if ( !members.some( ( { account , manages } ) => account === context.me && manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages the group can change it." );
+			if ( !members.some( ( { account , manages } ) => context.lists.isMine( account ) && manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages the group can change it." );
 			const change = ( now ) => this.apply( now , wanted );
 			parts.push( { id , change , isShut: await Picks.shuts( page , context , id , change ) } );
 		}
@@ -324,7 +324,7 @@ const Sharing = {
 		const had = new Map( before.map( ( member ) => [ ListText.whoOf( member ) , member ] ) );
 		const added = after.filter( ( member ) => {
 			const old = had.get( ListText.whoOf( member ) );
-			return member.account !== me && ( !old || member.manages && !old.manages );
+			return !context.lists.isMine( member.account ) && ( !old || member.manages && !old.manages );
 		});
 		const place = ( { account , group , manages } ) => `${account ?? group}${manages ? " manages" : ""}`;
 		const asked = await this.notGiven( page , me , added , place );
@@ -401,8 +401,9 @@ const Sharing = {
 	},
 
 	// membersOf gives who has a doc, as a list would say it.
-	async membersOf( { lists , ask } , item ) {
-		if ( !item.list ) return [ this.manager( item.owner ) ];
+	async membersOf( { me , lists , ask } , item ) {
+		// What came with a merged account is shared by the one that stands for it, and goes back without that.
+		if ( !item.list ) return [ this.manager( Trust.isSelf( me , item.owner ) ? me : item.owner ) ];
 		await lists.load( ask , [ { id: item.list.id } ] , true );
 		const list = lists.newest( item.list.id );
 		if ( !list ) throw Docs.noDoc();
@@ -412,7 +413,7 @@ const Sharing = {
 	rightsOf( { lists , me } , item ) {
 		const own = item.list ? lists.rights( item.list.id ) : { can: "change" , manages: true };
 		if ( !own ) throw Docs.noDoc();
-		return { can: own.can , manages: own.manages || own.can === "change" && item.owner === me };
+		return { can: own.can , manages: own.manages || own.can === "change" && Trust.isSelf( me , item.owner ) };
 	},
 
 	async access( page , collection , id ) {
@@ -480,7 +481,7 @@ const Sharing = {
 			await lists.load( ask , [ { id } ] , true );
 			const known = lists.newest( id );
 			// Whoever made its secret knows it, also when they are not on it any more.
-			if ( known && ( !ListText.isManagedBy( known , me ) || !isCurrent && lists.secretBy( id ) !== me ) ) continue;
+			if ( known && ( !lists.isManagedBy( known , me ) || !isCurrent && !lists.isMine( lists.secretBy( id ) ) ) ) continue;
 			try {
 				await this.save( page , context , { id , kind: "list" } , ( now ) => isCurrent ? change( now ) : all , { isOpen , ...more } );
 				return id;
@@ -554,7 +555,7 @@ const Sharing = {
 			if ( !list || lists.isHosts( id ) ) continue;
 			const more = who.filter( ( { had , ...one } ) => {
 				const now = ListText.member( list , ListText.whoOf( one ) );
-				if ( !now || now.account === me || ListText.isOver( now , Date.now() ) ) return false;
+				if ( !now || lists.isMine( now.account ) || ListText.isOver( now , Date.now() ) ) return false;
 				return !had || !ListText.isSameMember( now , this.least( now , { ...had , until: had.until ?? undefined } ) );
 			});
 			found.push( ...( await this.show( context , more.map( ( one ) => ListText.member( list , ListText.whoOf( one ) ) ) , true ) ).map( ( { name } ) => name ) );
@@ -632,10 +633,23 @@ const Sharing = {
 		const item = await this.itemOf( page , collection , id );
 		const members = await this.membersOf( context , item );
 		if ( item.owner === me ) throw this.refuse( "bad_list" , "Give the doc to somebody else first." , 400 );
-		if ( lists.newest( item.list.id ).kind === "group" || !members.some( ( { account } ) => account === me ) ) throw this.refuse( "bad_list" , "You have this doc through a group." , 400 );
-		await this.save( page , context , { id: item.list.id } , ( now ) => now.filter( ( { account } ) => account !== me ) , { isOpen: !item.sealed } );
+		if ( lists.newest( item.list.id ).kind === "group" || !members.some( ( { account } ) => lists.isMine( account ) ) ) throw this.refuse( "bad_list" , "You have this doc through a group." , 400 );
+		await this.goOff( page , context , item.list.id , { isOpen: !item.sealed } );
 		Docs.copy( page , collection ).loseList( item.list.id );
 		return {};
+	},
+
+	// goOff takes this account off a list, and then each one that was merged into it. Whoever does not manage
+	// the list takes off only one at a time.
+	async goOff( page , context , id , more = {} ) {
+		const { lists } = context;
+		for ( let left = this.TRIES; left > 0; left-- ) {
+			const members = lists.newest( id )?.members ?? [];
+			const own = members.filter( ( { account } ) => account && lists.isMine( account ) ).map( ( { account } ) => account );
+			if ( own.length === 0 ) return;
+			const gone = lists.isManagedBy( lists.newest( id ) , context.me ) ? own : [ lists.actsAs( lists.newest( id ) , context.me ) ];
+			await this.save( page , context , { id } , ( now ) => now.filter( ( { account } ) => !gone.includes( account ) ) , more );
+		}
 	},
 
 	// give makes somebody else the owner of a doc. Without `keep`, whoever gives it away does not
@@ -803,7 +817,7 @@ const Sharing = {
 		const [ id , changes ] = [ this.idOf( input ) , this.readForGroup( input ) ];
 		if ( changes.some( ( { account , manages } ) => account === context.me && !manages ) ) throw this.refuse( "bad_input" , "Use groups.leave to leave a group." , 400 );
 		const { members } = await this.group( context , id );
-		if ( !members.some( ( { account , manages } ) => account === context.me && manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages the group can change it." );
+		if ( !members.some( ( { account , manages } ) => context.lists.isMine( account ) && manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages the group can change it." );
 		const after = this.apply( members , changes );
 		if ( !isAsked ) await this.mayChange( page , context , id );
 		if ( !isAsked ) await this.allow( page , context , members , after );
@@ -818,7 +832,7 @@ const Sharing = {
 		const id = this.idOf( input );
 		await this.group( context , id );
 		if ( !isAsked ) await this.mayChange( page , context , id );
-		await this.save( page , context , { id } , ( now ) => now.filter( ( { account } ) => account !== context.me ) );
+		await this.goOff( page , context , id );
 		return {};
 	},
 
@@ -956,7 +970,7 @@ const Sharing = {
 		const first = ( some ) => some.find( ( { can } ) => can === "change" ) ?? some[ 0 ];
 		const next = first( left.filter( ( { account } ) => names.has( account ) && !names.get( account ).is_gone ) );
 		// Whoever is there still manages it, whatever the host says.
-		if ( !next || next.manages || left.some( ( { account , manages } ) => account === me && manages ) ) return;
+		if ( !next || next.manages || left.some( ( { account , manages } ) => lists.isMine( account ) && manages ) ) return;
 		const isSure = !left.some( ( { manages } ) => manages ) && next === first( left ) && !next.until;
 		if ( !isSure ) {
 			const refused = `${me} ${id} ${next.account} manages`;

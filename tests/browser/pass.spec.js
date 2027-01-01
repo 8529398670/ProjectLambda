@@ -1,10 +1,11 @@
 // Apps with an address of their own: how a browser gets in there from the host's own
 // address, what it can do there, and how it ends.
-import { another , expect , frameOf , fromMenu , isKept , isOpen , join , openAway , signIn , test as base } from "./fixtures.js";
+import { another , expect , frameOf , fromMenu , invite , isKept , isOpen , join , openAway , signIn , test as base } from "./fixtures.js";
 import { readFile , readdir , writeFile } from "node:fs/promises";
 import path from "node:path";
 import { MAIN , TEST , NOTES , TestHost } from "./host.js";
-import { answering , make , read as titleOf , run } from "./share.js";
+import { begin , left , placeOf , second , set } from "./moving.js";
+import { answering , make , read as titleOf , run , settle } from "./share.js";
 
 const test = base.extend( {
 	named: async ( {} , use ) => {
@@ -291,6 +292,34 @@ test( "a link for one app can be pasted at the host's own address" , async ( { h
 		await device.locator( "#sign-in-button" ).click();
 		await frameOf( device );
 		await isAt( device , `${NOTES}/` );
+	});
+});
+
+test( "old copies from before a move open at an app's own address" , async ( { home , browser , named } ) => {
+	// Otherwise what is saved quickly is one state.
+	await settle( home , "cards" , "new_docs: {encryption: end-to-end}\njoin_saves: 0s" );
+	const link = await invite( home , named );
+	await another( browser , async ( page ) => {
+		await join( page , link , "Robin" );
+		await page.goto( `${TEST}/` );
+		const frame = await frameOf( page );
+		expect( await make( frame , "one" ) ).toBe( "" );
+		for ( const title of [ "Second" , "Third" ] ) expect( await set( frame , "one" , title ) ).toBe( "" );
+		await begin( home , await placeOf( home , "Robin" ) , await second( home , "Elsewhere" ) );
+		// Only a browser at the host's own address has the keys to carry anything, and the home screen does it.
+		await expect.poll( async () => {
+			await page.goto( `${MAIN}/` );
+			await isOpen( page );
+			return left( home );
+		}).toEqual( [] );
+		await page.goto( `${TEST}/` );
+		// The app there has to get the keys of the new account first, which it does by itself.
+		await expect.poll( async () => titleOf( await frameOf( page ) , "one" ).catch( () => "" ) ).toBe( "Third" );
+		expect( await page.evaluate( async () => {
+			const { result , error } = await Docs.answer( Page.current , { verb: "docs.copies" , input: { collection: "cards" , id: "one" } } );
+			return error?.code ?? result.items.map( ( { data } ) => data.title );
+		})).toEqual( [ "Second" , "one" ] );
+		expect( page.url().startsWith( `${TEST}/` ) ).toBe( true );
 	});
 });
 

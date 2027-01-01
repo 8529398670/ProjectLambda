@@ -222,6 +222,9 @@ struct Meta {
 	/// The move that brings it here, until that is over. Nobody sees it before the move counts.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	arriving: Option<Uuid> ,
+	/// The account that had it, if another one stands for that since a merge and changed the doc.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	side: Option<Uuid> ,
 }
 
 impl Meta {

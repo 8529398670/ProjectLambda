@@ -7,7 +7,7 @@ class Copy {
 	// How far the clocks of this device and the host can be apart, in milliseconds.
 	static CLOCKS = 10 * 60 * 1000;
 	// What the host can say of a doc. Everything else in an item is what this browser noted itself.
-	static GIVEN = [ "id" , "uuid" , "revision" , "mode" , "deleted" , "expired" , "owner" , "by" , "list" , "sealed" , "data" , "can" , "change" , "created_at" , "changed_at" , "delete_at" , "kept_at" ];
+	static GIVEN = [ "id" , "uuid" , "revision" , "mode" , "deleted" , "expired" , "owner" , "by" , "side" , "list" , "sealed" , "data" , "can" , "change" , "created_at" , "changed_at" , "delete_at" , "kept_at" ];
 
 	constructor( id , instance , account ) {
 		// `docs` has { item , at , data , isKept } by UUID. An item is what the host gave.
@@ -69,8 +69,30 @@ class Copy {
 		this.keys = await Keys.of( this.account , fresh );
 		await Trust.note( this.account , this.keys.newest );
 		this.lists = Shared.of( this.account , this.keys );
+		await this.openMerged();
 		// What is kept here can only be opened with its list.
 		await this.openLists( [ ...this.docs.values() ].map( ( { item } ) => item ) );
+	}
+
+	// openMerged gets the keys of accounts that were merged into this one. What they signed last is sealed
+	// with those.
+	async openMerged( isFresh = false ) {
+		if ( isFresh ) Trust.accounts.delete( `${this.account} ${this.account}` );
+		await Trust.of( this.account , this.ask , [ this.account ] );
+		for ( const { account } of Trust.behind( this.account , this.account , true ) ) {
+			if ( !this.keysThere.has( account ) ) this.keysThere.set( account , await Keys.of( account ) );
+		}
+	}
+
+	// openAgain does that for a doc that another account signed, and not for each one of many.
+	openAgain() {
+		if ( !this.openedAgain || performance.now() - this.openedAgain.at > Trust.AGAIN ) this.openedAgain = { at: performance.now() , done: this.openMerged( true ) };
+		return this.openedAgain.done;
+	}
+
+	// isMine says whether an account is this one, or was merged into it once.
+	isMine( account ) {
+		return account === this.account || Trust.behind( this.account , this.account , true ).some( ( one ) => one.account === account );
 	}
 
 	// openLists gets the lists of docs, as new as the docs say. Docs of a list that the account is
@@ -121,9 +143,9 @@ class Copy {
 		if ( item.id !== lost.id || item.revision < lost.revision ) return false;
 		if ( !lost.was_signed ) return true;
 		if ( !item.sealed ) return item.revision > lost.revision;
-		if ( item.revision === lost.revision ) return item.sealed.signature === lost.was_signed;
+		if ( item.revision === lost.revision ) return item.sealed.signature === lost.was_signed || this.isReturned( item , lost );
 		if ( this.signedBy( item ) === lost.by && number < lost.least ) return false;
-		if ( !item.list ) return !lost.list;
+		if ( !item.list ) return !lost.list || this.isReturned( item , lost );
 		return item.list.id !== lost.list?.id || this.mayFollow( item , { item: lost } );
 	}
 
@@ -188,7 +210,10 @@ class Copy {
 		const isAgain = before?.deleted && before.revision === item.revision;
 		const was = item.deleted && ( isLast ? before.sealed.signature : isAgain && before.was ) || item.was;
 		const was_good = item.deleted && ( isLast ? before.good : isAgain && before.was_good ) || item.was_good;
-		const doc = { item: { ...item , mode , ...was && { was } , ...was_good && { was_good } } , at: ++Copy.clock , data: undefined , isKept: false };
+		// One that came from a merged account goes back there, also after this account changed it.
+		const from = before && !before.lost && ( before.side ?? this.signedBy( before ) );
+		const side = item.side ?? ( from && from !== this.account && !item.list && !before.list ? from : undefined );
+		const doc = { item: { ...item , mode , ...side && { side } , ...was && { was } , ...was_good && { was_good } } , at: ++Copy.clock , data: undefined , isKept: false };
 		this.docs.set( item.uuid , doc );
 		// What is deleted takes no ID from a doc that has it now.
 		const holder = this.docs.get( this.ids.get( item.id ) );
@@ -248,6 +273,7 @@ class Copy {
 			if ( lost && !this.isAfterLost( item , lost , numbers.get( item.uuid ) ?? item.sealed?.key_number ) ) throw this.bad( item.id );
 			const known = lost ? undefined : found;
 			if ( this.isSame( item ) && item.list && item.owner !== found.item.owner ) this.put( { ...found.item , owner: item.owner } );
+			if ( this.isSame( item ) && item.side && !found.item.side ) this.put( { ...found.item , side: item.side } );
 			if ( this.isSame( item ) || this.isLate( item , asked ) ) continue;
 			// A key that was stopped deleted it, and its account did not confirm that. A doc that this browser
 			// knows stays as it was.
@@ -269,7 +295,7 @@ class Copy {
 			if ( item.sealed && item.revision > ( known?.item.revision ?? 0 ) && !this.mayFollow( item , known ) ) throw this.bad( item.id );
 			// This tab can have changed the doc during the check.
 			if ( item.sealed?.permit && this.isPassed( item , allowed.get( item.uuid ) ) ) throw this.bad( item.id );
-			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.isNews( item ) ) ) throw this.bad( item.id );
+			if ( known && ( item.revision < known.item.revision || item.revision === known.item.revision && item.sealed && !this.isNews( item ) && !this.isReturned( item , known.item ) ) ) throw this.bad( item.id );
 			const good = item.sealed && this.goodOf( item , known );
 			// An API key goes on with what was sealed for it until a browser seals the newest.
 			const least = lost?.by === this.signedBy( item ) ? lost.least : item.sealed?.right && known?.item.sealed && this.signedBy( item ) === this.signedBy( known.item ) && this.leastOf( known );
@@ -289,6 +315,8 @@ class Copy {
 			// Of what others shared only now, nobody can tell when they wrote it.
 			const was = this.docs.get( this.ids.get( item.id ) )?.item;
 			if ( known ? !known.sealed && !known.was_signed : item.list && !was?.was_signed && this.signedBy( item ) !== this.account ) continue;
+			// Nobody saw it before the account that it is from was merged into this one.
+			if ( !known && !item.list && this.signedBy( item ) !== this.account ) continue;
 			const syncedAt = known?.lost ? Copy.timeOf( known.synced_at ) : !known && item.list && was ? Copy.timeOf( was.synced_at ) : this.syncedAt;
 			const by = this.signedBy( item );
 			const heard = await Trust.heardOf( by );
@@ -359,11 +387,23 @@ class Copy {
 	// now and was before.
 	mayFollow( item , known ) {
 		const [ before , by ] = [ known?.item , this.signedBy( item ) ];
-		if ( !item.list ) return !before?.list;
+		if ( !item.list ) return !before?.list || this.isReturned( item , before );
 		if ( !before ) return true;
 		if ( before.list?.id === item.list.id ) return item.list.number >= before.list.number && !( item.deleted && this.lists.had( item.list.id , item.list.number , by ).can === "add" );
 		// Only its owner puts a doc under a list, and whoever manages that takes it to another one.
-		return by === before.owner || Boolean( before.list && this.lists.had( before.list.id , before.list.number , by )?.manages );
+		return this.isSameOne( by , before.owner ) || Boolean( before.list && this.lists.had( before.list.id , before.list.number , by )?.manages );
+	}
+
+	// isReturned says whether a doc was signed again for the account that it came from, because the merge
+	// of that one is taken apart. Only its own key can do that.
+	isReturned( item , before ) {
+		const by = this.signedBy( item );
+		return !item.list && !item.deleted === !before.deleted && by !== this.account && this.signedBy( before ) !== by && this.isMine( by );
+	}
+
+	// isSameOne says whether an account is another one, or stands for it since a merge.
+	isSameOne( account , other ) {
+		return account === other || Trust.behind( this.account , account , true ).some( ( one ) => one.account === other );
 	}
 
 	// isAdded says whether nothing but items at the end of lists is new.
@@ -535,7 +575,12 @@ class Copy {
 		try {
 			const { sealed } = item;
 			// A browser signs the newest state again, so only an old one is from another place.
-			if ( item.sealed.signed_in && !isOld || !await this.wasThere( item ) || !this.isUnder( item ) ) return false;
+			if ( item.sealed.signed_in && !isOld || !await this.wasThere( item ) ) return false;
+			if ( !this.isUnder( item ) ) {
+				// A merge that this tab has not heard of yet can be the reason.
+				await ( item.list ? Trust.again( this.account , this.ask , this.placeOf( item ).account ) : this.openAgain() );
+				if ( !this.isUnder( item ) ) return false;
+			}
 			// The account of a key that was stopped signs again that the key deleted something.
 			const { signature , key_number } = item.deleted && sealed.confirmed || sealed;
 			const signer = await ( item.deleted && sealed.confirmed ? this.signKeyOf( this.placeOf( item ).account , key_number ) : this.signerOf( item , proofs , isOld ) );
@@ -551,7 +596,7 @@ class Copy {
 	// and an API key has an older one until a browser seals the newest for it.
 	isUnder( item ) {
 		const { list , sealed } = item;
-		if ( !list ) return item.owner === this.account && this.signedBy( item ) === this.account;
+		if ( !list ) return item.owner === this.account && this.isMine( this.signedBy( item ) );
 		const version = this.lists.lists.get( list.id )?.versions[ list.number - 1 ]?.list;
 		const right = version && this.lists.had( list.id , list.number , this.placeOf( item ).account );
 		if ( !right || right.can === "read" ) return false;
@@ -578,6 +623,7 @@ class Copy {
 		const { uuid , list , sealed: { right , permit , lambda , key_number , signed_in: there } } = item;
 		if ( right && ( await proofs.right( right ) )?.isNow !== true ) return true;
 		const by = this.signedBy( item );
+		if ( !list && by !== this.account ) return right || lambda || !permit && key_number < ( this.keysThere.get( by )?.newest ?? Infinity );
 		if ( by !== this.account ) return this.lists.rights( ( this.docs.get( uuid )?.item.list ?? list ).id , by )?.can !== "change";
 		if ( right || lambda ) return false;
 		return ( permit ? ( await proofs.permit( permit ) )?.key_number ?? 0 : key_number ) < ( this.keysThere.get( there?.account ) ?? this.keys ).newest;
@@ -614,11 +660,11 @@ class Copy {
 		}
 	}
 
-	keyOf( { uuid , sealed , list } ) {
+	keyOf( { uuid , sealed , list , by } ) {
 		const there = sealed.signed_in;
 		const collection = there?.collection ?? this.id;
 		if ( list ) return Crypt.open( this.lists.forCollection( list.id , list.secret , collection ) , "doc.key.list" , [ collection , uuid , list.id , list.secret ] , Crypt.fromBase64( sealed.key ) );
-		const { all } = there && this.keysThere.get( there.account ) || this.keys;
+		const { all } = this.keysThere.get( there?.account ?? by ) ?? this.keys;
 		const key = all.get( sealed.key_number );
 		const [ fields , wrapped ] = [ [ collection , uuid , sealed.key_number ] , Crypt.fromBase64( sealed.key ) ];
 		// Only a lambda seals a key to the public half.
@@ -629,9 +675,9 @@ class Copy {
 	// filesKeysOf gives the keys that files of a doc were attached with, the oldest first, and
 	// last the one for new files. That one follows from the doc's own key. So what is attached
 	// after a device gave the doc a new one does not open with anything from before.
-	filesKeysOf( { id , uuid , sealed , list } ) {
+	filesKeysOf( { id , uuid , sealed , list , by } ) {
 		try {
-			const key = this.keyOf( { uuid , sealed , list } );
+			const key = this.keyOf( { uuid , sealed , list , by } );
 			try {
 				const older = sealed.files_keys ? Crypt.open( key , "doc.files" , [ uuid ] , Crypt.fromBase64( sealed.files_keys ) ) : new Uint8Array();
 				if ( older.length % 32 !== 0 ) throw new CannotOpen();
@@ -780,6 +826,11 @@ class Copy {
 			part = await ask( "docs.changes" , { after: this.position } );
 			// It would go on for ever.
 			if ( part.more && part.next === this.position ) throw this.bad( "" );
+			// The account stands for another one now, or does not any more.
+			if ( part.anew ) {
+				await this.openMerged( true );
+				await this.forget( [ ...new Set( [ ...this.docs.values() ].map( ( { item } ) => !item.lost && item.list?.id ).filter( Boolean ) ) ].map( ( list ) => ( { list } ) ) );
+			}
 			await this.forget( part.lost );
 			await this.lists.load( this.ask , part.lists.filter( ( { id } ) => this.lists.newest( id ) ) );
 			await this.take( part , asked , takesPlain );
@@ -800,9 +851,19 @@ class Copy {
 				continue;
 			}
 			const known = this.docs.get( uuid )?.item;
-			if ( known && !known.lost && !known.list ) throw this.bad( known.id );
+			if ( known && !known.lost && !known.list && !await this.isApart( known ) ) throw this.bad( known.id );
 			if ( known && !known.lost ) this.lose( known );
 		}
+	}
+
+	// isApart says whether a doc came from an account that was merged into this one, if that was taken apart
+	// since.
+	async isApart( item ) {
+		const from = item.side ?? this.signedBy( item );
+		const isBehind = ( isEver ) => Trust.behind( this.account , this.account , isEver ).some( ( { account } ) => account === from );
+		if ( !isBehind( false ) && isBehind( true ) ) return true;
+		await this.openMerged( true );
+		return !isBehind( false ) && isBehind( true );
 	}
 
 	// saveNew keeps what is not kept yet, so that it also counts after a new start.

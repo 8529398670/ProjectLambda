@@ -224,7 +224,9 @@ const Shell = {
 		if ( isLate() ) return;
 		document.getElementById( "home-closed" ).hidden = Owner.isOpen;
 		HomeScreen.offer();
-		if ( Owner.isOpen ) Letting.show().catch( ( error ) => console.error( error ) );
+		if ( !Owner.isOpen ) return;
+		Letting.show().catch( ( error ) => console.error( error ) );
+		Carrying.keepUp().catch( ( error ) => console.error( error ) );
 	},
 
 	// findMain finds out whose address this is. A browser that is signed in knows it.

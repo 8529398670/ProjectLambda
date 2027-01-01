@@ -407,7 +407,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 13 );
+	assert_eq!( lines( &known , "boxes" ).len() , 14 );
 }
 
 #[ test ]
@@ -533,6 +533,7 @@ fn known_signatures() {
 			"list.text" => Statement::list_text( fields[ 0 ].as_str().unwrap() ) ,
 			"encryption.pick" => Statement::pick( fields[ 0 ].as_str().unwrap() ) ,
 			"merged.into" => Statement::merged_into( fields[ 0 ].as_str().unwrap() ) ,
+			"merge.yes" => Statement::merge_yes( uuid( &fields[ 0 ] ) , &bytes( 1 ).try_into().unwrap() ) ,
 			// It is about the sealed value of a known box.
 			"copy.offer" => {
 				let [ offer , from , to ] = [ 0 , 1 , 2 ].map( |at| uuid( &fields[ at ] ) );
@@ -576,7 +577,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 25 );
+	assert_eq!( labels.len() , 26 );
 }
 
 #[ test ]

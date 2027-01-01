@@ -27,8 +27,8 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::{ after , trusted_now };
 use crate::links;
-use crate::lists::Sight;
 use crate::lists::text::Can;
+use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::people::start_over::Sorting;
 use crate::room::Asker;
@@ -167,8 +167,12 @@ impl Docs {
 	pub fn sort_for_owner( &self ) -> Result<()> {
 		let Some( Sorting { at , back } ) = self.people.sorting()? else { return Ok( () ) };
 		let known: BTreeSet<_> = self.people.opened_keys()?.into_iter().collect();
-		let owned = self.people.owned_accounts()?;
+		let owned: BTreeSet<_> = self.people.owned_accounts()?.into_iter().collect();
 		for instance in self.people.instances() {
+			// Docs still name an account that was merged into one of them.
+			let merged = instance.database.view( lists::merged )?.into_iter();
+			let merged = merged.filter( |( _ , into )| owned.contains( into ) ).map( |( id , _ )| id );
+			let owned: BTreeSet<_> = owned.iter().copied().chain( merged ).collect();
 			for collection in instance.collections.all() {
 				self.sort_collection( &instance , &collection , at , |meta| {
 					let sealed = meta.sealed.as_ref()?;

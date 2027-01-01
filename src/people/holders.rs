@@ -12,6 +12,7 @@ use super::second::count_passkey;
 use super::sessions::{ Entry , Session , Way , end_session , still_signed_in };
 use super::{ Account , People , Person , SignedText , find_owner , read_person , start_over };
 use crate::carry;
+use crate::carry::went::Ways;
 use crate::docs::check::Signers;
 use crate::encryption::{ Statement , Uuid };
 use crate::json::Json;
@@ -191,8 +192,8 @@ impl People {
 	/// Notes that the lists of somebody's accounts with new keys need new secrets.
 	fn mark_renewed( &self , person: Uuid , accounts: &BTreeSet<Uuid> ) -> Result<()> {
 		for account in accounts {
-			let found =
-				self.database.view( |tx| tx.get::<Account>( ACCOUNTS , account.as_bytes() ) )?;
+			// One that was merged into another one is on lists for that one.
+			let found = self.database.view( |tx| any_account( tx , *account ) )?;
 			let found = found.filter( |one| one.person == person );
 			let Some( instance ) = found.and_then( |one| self.instance( one.instance ) ) else {
 				continue;
@@ -206,8 +207,9 @@ impl People {
 	}
 }
 
-/// Gives every public key that an account signs with. Whoever has the account signed each, with
-/// one of their `lists`. `person_of` gives who that is.
+/// Gives every public key that an account signs with. Whoever had the account then signed each, with
+/// one of their `lists`. `person_of` gives who has it now, and the texts about merged people say who
+/// had it before.
 pub( crate ) fn signers(
 	tx: &Tx ,
 	lists: &ListKeys ,
@@ -215,13 +217,18 @@ pub( crate ) fn signers(
 	mut wrong: impl FnMut( String ) ,
 ) -> Result<Signers> {
 	let mut signers = Signers::new();
+	let ways = Ways::read( tx )?;
 	for ( place , public ) in tx.all::<SignedText>( ACCOUNT_PUBLIC )? {
 		let ( account , number ) = owner::read_place( &place )?;
 		let read = || -> Result<_> {
 			let signature = URL_SAFE_NO_PAD.decode( &public.signature )?;
 			let statement = Statement::account_public( &public.text );
-			let own = lists.get( &person_of( account )? ).map_or( &[] as &[ _ ] , Vec::as_slice );
-			let is_signed = own.iter().any( |key| key.check( &statement , &signature ).is_ok() );
+			let before = ways.named( &ways.givers( account ) ).into_iter().map( Whose::Person );
+			let mut own = std::iter::once( person_of( account )? ).chain( before );
+			let is_signed = own.any( |whose| {
+				let keys = lists.get( &whose ).map_or( &[] as &[ _ ] , Vec::as_slice );
+				keys.iter().any( |key| key.check( &statement , &signature ).is_ok() )
+			});
 			anyhow::ensure!( is_signed , "whoever has it did not sign them" );
 			Ok( AccountKeys::read( &public.text )?.sign )
 		};

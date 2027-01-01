@@ -176,6 +176,8 @@ pub const RIGHTS_LISTS: Bucket = Bucket( "rights_lists" );
 pub const KEY_SUBKEYS: Bucket = Bucket( "key_subkeys" );
 /// Finds the lists that an account gets to, or that a group is on.
 pub const LISTS_OF: Bucket = Bucket( "lists_of" );
+/// Account that was merged into another one of the instance: which one stands for it.
+pub const STANDS: Bucket = Bucket( "stands" );
 /// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
 pub const LIST_CHANGES: Bucket = Bucket( "list_changes" );
 /// How often somebody came to a list.
@@ -378,7 +380,7 @@ pub const HOST_BUCKETS: [ Bucket; 78 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 52 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 53 ] = [
 	CARRIED ,
 	OFFERED ,
 	COLLECTIONS ,
@@ -419,6 +421,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 52 ] = [
 	RIGHTS_LISTS ,
 	KEY_SUBKEYS ,
 	LISTS_OF ,
+	STANDS ,
 	LIST_CHANGES ,
 	LIST_NUMBERS ,
 	LOST ,
@@ -1304,8 +1307,8 @@ fn add_up( table: &impl ReadableTable<&'static [ u8 ] , &'static [ u8 ]> , prefi
 
 /// The buckets that say which docs there are for whom, and those that a schedule or a trigger can
 /// be due by.
-const FEEDS: [ Bucket; 8 ] =
-	[ BOX_ENTRIES , DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS , SCHEDULES ];
+const FEEDS: [ Bucket; 9 ] =
+	[ BOX_ENTRIES , DOC_CHANGES , LIST_CHANGES , LISTS , LISTS_OF , LOST , OPEN_LINKS , SCHEDULES , STANDS ];
 
 /// A transaction that can also write. Everything done in it happens, or nothing. The flag says
 /// whether open pages have to look, and the number how much was cleared away.

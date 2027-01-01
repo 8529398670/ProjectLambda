@@ -1,12 +1,15 @@
 //! What a browser has not heard of yet. It gets one text to come back with, which says nothing: it
 //! is sealed by the host, always as long, and different each time.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 use serde::{ Deserialize , Serialize };
 
+use super::stands::with_behind;
 use super::store::{ Reaches , pair };
 use crate::collections::Collection;
 use crate::encryption::{ RecordKey , Uuid , open_record , seal_record };
@@ -61,7 +64,26 @@ impl Position {
 }
 
 /// The lists that an account gets to, with the number of when it came to each, in that order.
+/// One that it gets to in more than one way counts from the last of them.
 pub( crate ) fn of_account( tx: &Tx , account: Uuid ) -> Result<Vec<( u64 , Uuid )>> {
+	let own = with_behind( tx , account )?;
+	let [ account ] = own[ .. ] else {
+		let mut all = BTreeMap::<Uuid , u64>::new();
+		for account in own {
+			for ( at , list ) in alone( tx , account )? {
+				let last = all.entry( list ).or_default();
+				*last = at.max( *last );
+			}
+		}
+		let mut found: Vec<_> = all.into_iter().map( |( list , at )| ( at , list ) ).collect();
+		found.sort_unstable();
+		return Ok( found );
+	};
+	alone( tx , account )
+}
+
+/// The same without the accounts that were merged into it.
+pub( super ) fn alone( tx: &Tx , account: Uuid ) -> Result<Vec<( u64 , Uuid )>> {
 	let found = tx.list::<Reaches>( LISTS_OF , account.as_bytes() , None , usize::MAX )?;
 	let mut found = found
 		.into_iter()

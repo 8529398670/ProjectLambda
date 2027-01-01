@@ -16,6 +16,7 @@ use super::{ Account , Instance , People , ROLE_OWNER , SignedText , read_person
 use crate::encryption::{ Uuid , page_file_secret , read_page_file_secret };
 use crate::json::Json;
 use crate::keys::CallKey;
+use crate::lists;
 use crate::owner::{ self , AccountKeys , Whose , read_id };
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , SESSIONS , Tx };
 use crate::wire::{ Call , Failure , Input , Reach , Site };
@@ -301,13 +302,14 @@ impl People {
 		public.map( |public| AccountKeys::read( &public.text ) ).transpose()
 	}
 
-	/// Everybody who has an account in an instance, and with `gone` also those who were removed.
+	/// Everybody who has an account in an instance, and with `gone` also those who were removed. An
+	/// account that was merged into another one is called what that one is.
 	///
 	/// # Errors
 	///
 	/// Those of the disk.
 	pub( crate ) fn others_in( &self , instance: Uuid , gone: bool ) -> Result<Vec<Other>> {
-		self.database.view( |tx| {
+		let mut found = self.database.view( |tx| {
 			let read = |place: &[ u8 ] , account: Account , is_gone| {
 				let role = rank_of( tx , &account )?;
 				let keys = account.public.map( |public| AccountKeys::read( &public.text ) );
@@ -332,8 +334,19 @@ impl People {
 					}
 				}
 			}
-			Ok( found )
-		})
+			anyhow::Ok( found )
+		})?;
+		if let Some( there ) = self.instance( instance ).filter( |_| gone ) {
+			for ( id , into ) in there.database.view( lists::merged )? {
+				let name = found.iter().find( |one| one.id == into ).map( |one| one.name.clone() );
+				if let ( Some( name ) , Some( one ) ) =
+					( name , found.iter_mut().find( |one| one.id == id ) )
+				{
+					( one.name , one.is_gone ) = ( name , false );
+				}
+			}
+		}
+		Ok( found )
 	}
 
 	/// Answers `people.me` for the account that a key acts for.

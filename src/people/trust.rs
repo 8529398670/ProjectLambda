@@ -101,9 +101,32 @@ impl People {
 						]));
 					}
 				}
-				let went = ways.show( Kind::Account , id ).map( |texts| {
-					let owner_texts = owner::texts_of( tx , owner::Whose::Owner )?;
-					let parts = [ ( "texts" , texts ) , ( "owner_texts" , owner_texts ) ];
+				let ( own , givers ) = ( ways.show( Kind::Account , id ) , ways.givers( id ) );
+				let went = ( own.is_some() || !givers.is_empty() ).then( || {
+					let mut people = Vec::new();
+					for person in ways.named( &givers ) {
+						let whose = tx
+							.get::<Person>( PEOPLE , person.as_bytes() )?
+							.map_or( owner::Whose::Person( person ) , |found| {
+								found.whose( person )
+							});
+						people.push( Json::object( [
+							( "person" , person.into() ) ,
+							( "texts" , owner::texts_of( tx , whose )? ) ,
+						]));
+					}
+					let before =
+						givers.iter().filter_map( |person| ways.way( *person ) ).flatten();
+					let there = self.instance( account.instance );
+					let stands =
+						there.map( |one| one.database.view( |tx| lists::show_stands( tx , id ) ) );
+					let parts = [
+						( "texts" , own.unwrap_or( Json::List( Vec::new() ) ) ) ,
+						( "owner_texts" , owner::texts_of( tx , owner::Whose::Owner )? ) ,
+						( "before" , Json::List( before.collect() ) ) ,
+						( "people" , Json::List( people ) ) ,
+						( "stands" , Json::List( stands.transpose()?.unwrap_or_default() ) ) ,
+					];
 					Ok::<_ , anyhow::Error>( ( "went" , Json::object( parts ) ) )
 				});
 				let parts = [

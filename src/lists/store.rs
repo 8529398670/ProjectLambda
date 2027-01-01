@@ -6,6 +6,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use super::stands::{ fronts , with_behind };
 use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -165,8 +166,13 @@ pub( crate ) fn read(
 	is_lost: impl Fn( &List ) -> bool ,
 ) -> Result<Option<Json>> {
 	let Some( ( head , list ) ) = find( tx , id )? else { return Ok( None ) };
+	let own = with_behind( tx , account )?;
 	let gets_to = |list: Uuid| {
-		Ok::<_ , anyhow::Error>( tx.get::<Reaches>( LISTS_OF , &pair( account , list ) )?.is_some() )
+		let mut found = false;
+		for account in &own {
+			found |= tx.get::<Reaches>( LISTS_OF , &pair( *account , list ) )?.is_some();
+		}
+		Ok::<_ , anyhow::Error>( found )
 	};
 	let mut is_seen = gets_to( id )? || everyone( tx )? == Some( id ) || is_lost( &list );
 	if !is_seen && list.kind == Kind::Group {
@@ -194,10 +200,13 @@ pub( crate ) fn read(
 	});
 	let versions = Json::List( versions.collect() );
 	let mut keys = Vec::new();
-	let was = heirs.accounts.get( &account ).copied();
+	let was = own.iter().find_map( |account| heirs.accounts.get( account ) ).copied();
 	let heir = heirs.group.map( Who::Group );
 	for member in list.members.iter().filter_map( super::text::Member::who ).chain( heir ) {
-		let is_own = member == Who::Account( was.unwrap_or( account ) );
+		let is_own = match member {
+			Who::Account( id ) => was.map_or_else( || own.contains( &id ) , |was| was == id ) ,
+			Who::Group( _ ) => false ,
+		};
 		if !is_own && !matches!( member , Who::Group( _ ) ) {
 			continue;
 		}
@@ -230,10 +239,11 @@ pub( crate ) fn read(
 
 /// The lists that an account gets to and signed last.
 pub( crate ) fn signed_by( tx: &Tx , account: Uuid ) -> Result<Vec<Json>> {
+	let own = with_behind( tx , account )?;
 	let mut found = Vec::new();
 	for ( _ , id ) in super::feed::of_account( tx , account )? {
 		let Some( ( head , _ , version ) ) = newest( tx , id )? else { continue };
-		if version.by == account && !head.is_hosts {
+		if own.contains( &version.by ) && !head.is_hosts {
 			found.push( Json::object( [
 				( "id" , id.into() ) ,
 				( "text" , version.text.into() ) ,
@@ -252,7 +262,8 @@ pub( crate ) fn allow_keys( tx: &WriteTx , id: Uuid , is_allowed: bool ) -> Resu
 	tx.put( LIST_HEADS , id.as_bytes() , &Head { no_keys: !is_allowed , ..head } )
 }
 
-/// The accounts that get to a list now, by themselves or through a group.
+/// The accounts that get to a list now, by themselves or through a group. One that was merged is the
+/// one that stands for it.
 pub( crate ) fn accounts_in( tx: &Tx , id: Uuid ) -> Result<BTreeSet<Uuid>> {
 	let Some( ( _ , list ) ) = find( tx , id )? else { return Ok( BTreeSet::new() ) };
 	let mut all: BTreeSet<_> = list.accounts().collect();
@@ -265,5 +276,5 @@ pub( crate ) fn accounts_in( tx: &Tx , id: Uuid ) -> Result<BTreeSet<Uuid>> {
 			found.insert( account );
 		}
 	}
-	Ok( found )
+	fronts( tx , found )
 }

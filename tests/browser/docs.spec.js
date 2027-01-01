@@ -207,6 +207,7 @@ test( "an old doc, an old key and a late answer" , async ( { page , fresh } ) =>
 		const newId = () => Transport.newId();
 		const start = async ( collection = newId() ) => {
 			const copy = new Copy( collection , "10111213-1415-1617-1819-1a1b1c1d1e1f" , account );
+			copy.ask = async () => ( { items: [] } );
 			await copy.open();
 			return copy;
 		};

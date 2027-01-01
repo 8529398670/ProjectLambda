@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::groups::{ everyone_of , people_on };
 use super::save::{ follow , forget_account , put_group };
+use super::stands::Stands;
 use super::store::{
 	EVERYONE , Head , JOINED , Reaches , SealedSecret , Version , find , opens , pair , version_place ,
 };
@@ -16,12 +17,12 @@ use super::text::{ Kind , List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::store::{
-	Bucket , LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , Tx , WriteTx ,
+	Bucket , LIST_HEADS , LIST_KEYS , LIST_NUMBERS , LIST_OLDER , LISTS , LISTS_OF , STANDS , Tx , WriteTx ,
 };
 
 /// Everything about who is on a list. What hangs on docs is not in here.
-pub( crate ) const BUCKETS: [ Bucket; 6 ] =
-	[ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS_OF , LIST_NUMBERS ];
+pub( crate ) const BUCKETS: [ Bucket; 7 ] =
+	[ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER , LISTS_OF , LIST_NUMBERS , STANDS ];
 
 /// Those of them where a place begins with the UUID of the list.
 const BY_LIST: [ Bucket; 4 ] = [ LISTS , LIST_HEADS , LIST_KEYS , LIST_OLDER ];
@@ -53,6 +54,9 @@ pub( crate ) fn copy_some( from: &Tx , out: &WriteTx , lists: &BTreeSet<Uuid> ) 
 		if all.contains( &Uuid::from_slice( &place[ 16.. ] )? ) {
 			out.put( LISTS_OF , &place , &reaches )?;
 		}
+	}
+	for ( place , stands ) in from.all::<Stands>( STANDS )? {
+		out.put( STANDS , &place , &stands )?;
 	}
 	if let Some( joined ) = from.get::<u64>( LIST_NUMBERS , JOINED )? {
 		out.put( LIST_NUMBERS , JOINED , &joined )?;
@@ -175,7 +179,9 @@ pub( crate ) fn carry_in(
 	let mut heirs = before.clone().unwrap_or_default();
 	let on = people_on( from , &list.members )?;
 	for ( old , new ) in &heritage.accounts {
-		let first = was.accounts.get( old ).copied().or_else( || on.contains( old ).then_some( *old ) );
+		let all = super::with_behind( from , *old )?;
+		let first = all.iter().find_map( |one| was.accounts.get( one ) ).copied();
+		let first = first.or_else( || all.iter().find( |one| on.contains( one ) ).copied() );
 		if let Some( first ) = first {
 			heirs.accounts.insert( *new , first );
 		}
@@ -316,6 +322,8 @@ pub( crate ) fn replace(
 			tx.put( bucket , place , value )?;
 		}
 	}
+	let merged = super::merged( tx )?;
+	let is_here = |account: Uuid| is_here( merged.get( &account ).copied().unwrap_or( account ) );
 	let mut away = BTreeSet::new();
 	for place in tx.places( LIST_HEADS , &[] , None , usize::MAX )? {
 		let ( _ , list ) = find( tx , Uuid::from_slice( &place )? )?.context( "it was just there" )?;

@@ -15,6 +15,7 @@ use super::sessions::still_signed_in;
 use super::start_over::accounts_of;
 use super::{ Account , Instance , People , SignedText , read_person };
 use crate::carry;
+use crate::carry::went::{ Kind , Ways };
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::owner::{ self , AccountKeys };
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , Tx , WriteTx };
@@ -293,6 +294,23 @@ impl People {
 					found.extend( carry::newest_of( tx , Uuid::from_slice( &place )? )? );
 				}
 			}
+			Ok( found )
+		})
+	}
+
+	/// The accounts that led to one of a person, each with its instance: where it was before a move, or
+	/// what was merged into it. Old docs need their keys, so those without any are left out.
+	pub( crate ) fn before( &self , person: Uuid , account: Uuid ) -> Result<Vec<( Uuid , Uuid )>> {
+		self.database.view( |tx| {
+			let whose = read_person( tx , person )?.whose( person );
+			let mut found = Vec::new();
+			for id in Ways::read( tx )?.same( Kind::Account , account ) {
+				let Some( one ) = any_account( tx , id )? else { continue };
+				if id != account && one.person == person && owner::has_keys( tx , whose , id )? {
+					found.push( ( id , one.instance ) );
+				}
+			}
+			found.sort_unstable();
 			Ok( found )
 		})
 	}

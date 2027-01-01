@@ -5,8 +5,9 @@ const Carrying = {
 	// How often the group of a new place is made to fit.
 	TRIES: 10,
 
-	// keepUp goes on with the moves of this person.
-	async keepUp( page ) {
+	// keepUp goes on with the moves of this person, from an open page or from the home screen. Whoever has
+	// only apps with addresses of their own opens no page here.
+	async keepUp( page = null ) {
 		// At an app's own address there are only the keys of that app.
 		if ( Shell.main || !Owner.isOpen ) return;
 		const { items } = await Transport.send( "carry.list" );
@@ -14,7 +15,7 @@ const Carrying = {
 			const own = is_group ? carrier : account;
 			if ( [ "switched" , "clearing" ].includes( state ) || !Owner.found?.accounts.some( ( one ) => one.id === own ) ) continue;
 			// One that does not work keeps no other from it.
-			await this.carry( page , id ).catch( ( error ) => console.error( error ) );
+			try { await this.carry( page ?? await Page.openAccount( own ) , id ); } catch ( error ) { console.error( error ); }
 		}
 	},
 

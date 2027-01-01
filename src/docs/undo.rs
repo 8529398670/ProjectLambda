@@ -549,6 +549,7 @@ impl Docs {
 		let all = groups( tx , target.action.standing )?;
 		let has_calls = all.iter().any( |group| group.call().is_some() );
 		let oldest = all.last().map( |last| last.changes[ 0 ].1.number );
+		let sight = Sight::new( tx , reach.account );
 		for group in all {
 			let number = group.changes[ 0 ].1.number;
 			// Those of the host come with the rest that the shell leaves to it.
@@ -587,7 +588,7 @@ impl Docs {
 					// What would come back. The shell knows the rest by itself.
 					let ( was , body ) =
 						super::trash::last_state( tx , collection.id , uuid , &meta )?;
-					let mut shown = describe( &was , uuid , false );
+					let mut shown = describe( &sight , &was , uuid , false )?;
 					let sealed =
 						was.sealed.as_ref().map( |sealed| sealed.show( &was , &body , false ) );
 					shown.extend( sealed.map( |sealed| ( "sealed".to_owned() , sealed ) ) );
@@ -600,7 +601,7 @@ impl Docs {
 						continue;
 					};
 					size += permits.add_note( tx , &note )?;
-					notes.push( show_note( one , &note ) );
+					notes.push( show_note( one , &note , None ) );
 				}
 				one.insert( "notes".to_owned() , Json::List( notes ) );
 			}

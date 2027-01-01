@@ -73,18 +73,19 @@ const SharingPanel = {
 	// members shows who is there. `save` gets what is different, and is missing for whoever can
 	// change nothing.
 	members( members , owner , save ) {
-		const me = this.page.me.id;
+		// Lists go on naming an account that was merged into this one.
+		const isMe = ( account ) => Trust.isSelf( this.page.me.id , account );
 		const rows = members.map( ( member ) => {
 			const { account , group , name , can , manages , until } = member;
 			const right = manages ? "manages" : can;
-			const isFixed = !save || account === me || account === owner;
+			const isFixed = !save || isMe( account ) || account === owner;
 			const details = [
 				account === owner ? Text.get( "sharing.owner" ) : isFixed && Text.get( `sharing.can_${right}` ),
 				group && Text.get( "sharing.count" , { count: member.count } ),
 				until && Text.get( "sharing.until" , { time: Build.time( until ) } ),
 				member.is_waiting && Text.get( "sharing.waiting" ),
 			];
-			const row = Build.row( { icon: group ? "people" : "person" , name: account === me ? Text.get( "sharing.you" , { name } ) : name , details , problem: member.is_unchecked && Text.get( "sharing.not_checked" ) } );
+			const row = Build.row( { icon: group ? "people" : "person" , name: isMe( account ) ? Text.get( "sharing.you" , { name } ) : name , details , problem: member.is_unchecked && Text.get( "sharing.not_checked" ) } );
 			if ( isFixed ) return row;
 			const select = this.rights( right , Boolean( account ) );
 			select.setAttribute( "aria-label" , Text.get( "sharing.can" , { name } ) );
@@ -124,11 +125,11 @@ const SharingPanel = {
 		const draw = async () => {
 			const { owner , manages , members } = await Sharing.access( page , collection , id );
 			const isOwner = owner.account === page.me.id;
-			const isOnIt = members.some( ( { account } ) => account === page.me.id );
+			const isOnIt = members.some( ( { account } ) => Trust.isSelf( page.me.id , account ) );
 			const save = manages && collection.access === "write" && ( async ( changes ) => Sharing.change( page , await Sharing.open( page ) , collection , id , changes , { action_id: Transport.newId() } , true ) );
 			const there = new Set( members.map( ( { account , group } ) => account ?? group ) );
 			const { items: links } = await Links.list( page , { collection: collection.name , id } );
-			const others = members.filter( ( { account , is_waiting } ) => account && account !== page.me.id && !is_waiting );
+			const others = members.filter( ( { account , is_waiting } ) => account && !Trust.isSelf( page.me.id , account ) && !is_waiting );
 			return [
 				Text.get( "sharing.heading" ),
 				this.members( members , owner.account , save ),

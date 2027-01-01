@@ -78,7 +78,7 @@ fn is_seen( sight: &Sight , meta: &Meta , oldest: Option<&Numbered> , moment: &M
 	let Some( before ) = oldest.part.before else { return Ok( true ) };
 	Ok( before.changed_at <= moment.at
 		&& match before.list {
-			None => before.by == Some( sight.account ) || meta.owner == sight.account ,
+			None => before.by == Some( sight.account ) || sight.is_own( meta.owner )? ,
 			Some( list ) => sight.of( meta.owner , Some( list ) , meta.sealed.is_some() )?.is_some() ,
 		})
 }
@@ -86,7 +86,7 @@ fn is_seen( sight: &Sight , meta: &Meta , oldest: Option<&Numbered> , moment: &M
 /// Whether an account can open a sealed note. Without a list it is for whoever made the change.
 pub( super ) fn opens( sight: &Sight , by: Uuid , note: &actions::SealedNote ) -> Result<bool> {
 	Ok( match &note.list {
-		None => by == sight.account ,
+		None => sight.is_own( by )? ,
 		Some( ( under , _ ) ) => sight.of( by , Some( under.list ) , true )?.is_some() ,
 	})
 }
@@ -227,13 +227,14 @@ impl<'a> Past<'a> {
 		let state = self.state( doc , meta )?;
 		// Under a list, what they can do with it now.
 		let own = if meta.list.is_some() { rights( &self.sight , meta )? } else { None };
-		Ok( state.map( |( meta , data , _held )| {
+		let state = state.map( |( meta , data , _held )| {
 			let data = chosen.map_or_else( || data.clone() , |chosen| pick( &data , chosen ) );
-			let mut shown = describe( &meta , doc , false );
+			let mut shown = describe( &self.sight , &meta , doc , false )?;
 			shown.extend( own.map( |own| ( "can".to_owned() , own.can.as_str().into() ) ) );
 			shown.insert( "data".to_owned() , Json::Object( data ) );
-			Json::Object( shown )
-		}))
+			Ok( Json::Object( shown ) )
+		});
+		state.transpose()
 	}
 
 	/// The docs that can have had these IDs, the one that has it now first. What was in them is not
@@ -347,12 +348,12 @@ impl Docs {
 				if meta.sealed.is_none() {
 					let state = past.state( doc , &meta )?;
 					let state = state.map( |( meta , data , _held )| {
-						let mut shown = describe( &meta , doc , false );
+						let mut shown = describe( &past.sight , &meta , doc , false )?;
 						// As text, so that no JSON reader on the way loses digits.
 						shown.insert( "data".to_owned() , write_object( &data ).into() );
-						Json::Object( shown )
+						anyhow::Ok( Json::Object( shown ) )
 					});
-					one.insert( "state".to_owned() , state.into() );
+					one.insert( "state".to_owned() , state.transpose()?.into() );
 				} else {
 					let since = moment.since( tx , collection.id , doc )?;
 					let ( since , _held ) = actions::read_changes( tx , &since )?;
@@ -381,7 +382,8 @@ impl Docs {
 						}
 						held += permits.add_note( tx , &note )?;
 						let is_own = by.account == reach.account && by.app == reach.app;
-						let mut shown = show_note( part , &note );
+						let other = Some( by.account ).filter( |by| *by != reach.account );
+						let mut shown = show_note( part , &note , other );
 						if let Json::Object( shown ) = &mut shown {
 							shown.insert( "is_own".to_owned() , is_own.into() );
 						}
@@ -392,7 +394,7 @@ impl Docs {
 					one.insert( "ended_at".to_owned() , ended_at.into() );
 					if meta.gone.is_some() && !since.is_empty() {
 						let ( was , body ) = last_state( tx , collection.id , doc , &meta )?;
-						let mut shown = describe( &was , doc , false );
+						let mut shown = describe( &past.sight , &was , doc , false )?;
 						let sealed = was
 							.sealed
 							.as_ref()

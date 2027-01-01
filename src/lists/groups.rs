@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
 use super::save::{ Known , follow };
+use super::stands::{ acts_as , all as all_stands , fronts };
 use super::store::{ Head , SealedSecret , Version , accounts_in , everyone , find , pair , version_place };
 use super::text::{ Can , Kind , List , Who };
 use super::{ Sight , Under , of_account };
@@ -32,6 +33,7 @@ fn no_group() -> Failure {
 /// Shows a group to somebody. Without rights in it they only see that it is there.
 fn show( sight: &Sight , id: Uuid , head: &Head , list: &List ) -> Result<Json> {
 	let own = sight.in_list( id )?;
+	let named_by = head.named_by.map( |by| sight.front( by ) ).transpose()?;
 	Ok( Json::object( [
 		( "id" , id.into() ) ,
 		( "name" , head.name.clone().into() ) ,
@@ -41,7 +43,7 @@ fn show( sight: &Sight , id: Uuid , head: &Head , list: &List ) -> Result<Json> 
 		( "manages" , own.is_some_and( |own| own.manages ).into() ) ,
 		( "due" , head.due.into() ) ,
 		( "is_admins" , head.is_admins.into() ) ,
-		( "is_own_name" , ( head.named_by == Some( sight.account ) ).into() ) ,
+		( "is_own_name" , ( named_by == Some( sight.account ) ).into() ) ,
 	]))
 }
 
@@ -119,10 +121,13 @@ pub( crate ) fn missing_in(
 	accounts: &BTreeSet<Uuid> ,
 ) -> Result<Vec<Uuid>> {
 	let Some( ( head , list ) ) = find( tx , group )? else { return Ok( Vec::new() ) };
-	if head.gone.is_some() || list.kind != Kind::Group || !list.is_managed_by( manager ) {
+	if head.gone.is_some() || list.kind != Kind::Group {
 		return Ok( Vec::new() );
 	}
-	let there: BTreeSet<_> = list.accounts().collect();
+	if !list.is_managed_by( acts_as( tx , &list , manager , false )? ) {
+		return Ok( Vec::new() );
+	}
+	let there = fronts( tx , list.accounts().collect() )?;
 	Ok( accounts.difference( &there ).copied().collect() )
 }
 
@@ -362,7 +367,8 @@ pub( crate ) fn due(
 	let mut items = Vec::new();
 	for ( _ , id ) in of_account( tx , account )? {
 		let Some( ( head , list ) ) = find( tx , id )? else { continue };
-		if !list.is_managed_by( account ) || head.is_hosts || head.gone.is_some() {
+		let as_whom = acts_as( tx , &list , account , false )?;
+		if !list.is_managed_by( as_whom ) || head.is_hosts || head.gone.is_some() {
 			continue;
 		}
 		let gone: Vec<_> = list.accounts().filter( |id| !known.contains_key( id ) ).collect();
@@ -402,8 +408,15 @@ pub( crate ) fn due(
 	let mut parts = vec![ ( "items" , Json::List( items ) ) , ( "lost" , shown( lost ) ) ];
 	if let Some( Everyone { id , accounts } ) = wanted {
 		let list = find( tx , *id )?.map( |( _ , list )| list );
+		let merged: BTreeSet<_> = all_stands( tx )?
+			.into_iter()
+			.filter( |( _ , one )| !one.is_over )
+			.map( |( id , _ )| id )
+			.collect();
 		let is_right = list.is_some_and( |list| {
-			list.members.len() == accounts.len()
+			// One that was merged can go on being in it.
+			let merged = list.accounts().filter( |id| merged.contains( id ) ).count();
+			list.members.len() - merged == accounts.len()
 				&& accounts.iter().all( |( id , can_change , manages )| {
 					let can = list.what_can( Who::Account( *id ) , Timestamp::now() );
 					can == Some( if *can_change { Can::Change } else { Can::Read } )
@@ -471,11 +484,11 @@ fn own_groups( sight: &Sight ) -> Result<Vec<Uuid>> {
 	Ok( ids )
 }
 
-/// What the versions of lists take that an account signed.
+/// What the versions of lists take that an account signed, or one that was merged into it.
 pub( crate ) fn size_of( tx: &Tx , account: Uuid ) -> Result<u64> {
-	let mut sum = 0;
+	let ( own , mut sum ) = ( super::with_behind( tx , account )? , 0 );
 	for ( _ , version ) in tx.all::<Version>( LISTS )? {
-		if version.by == account {
+		if own.contains( &version.by ) {
 			sum += ( version.text.len() + version.signature.len() ) as u64;
 		}
 	}

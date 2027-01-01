@@ -7,6 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use super::Under;
 use super::groups::everyone_of;
+use super::stands::acts_as;
 use super::store::{ Head , Version , everyone , find , version_place };
 use super::text::{ Kind , List , Wrong };
 use crate::docs::check::Signers;
@@ -72,7 +73,8 @@ fn check(
 			ensure!( is_plain && is_first , "the host did not make it" );
 		} else {
 			let old = before.as_ref().map( |( list , text )| ( list , text.as_str() ) );
-			list.follows( old , version.by , is_owners( version.by )? )
+			let by = old.map( |( old , _ )| acts_as( tx , old , version.by , true ) ).transpose()?;
+			list.follows( old , by.unwrap_or( version.by ) , is_owners( version.by )? )
 				.map_err( say )
 				.with_context( || format!( "version {number}" ) )?;
 			match signers.get( &( version.by , version.key_number ) ) {

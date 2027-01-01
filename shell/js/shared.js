@@ -93,6 +93,8 @@ class SharedLists {
 				least.set( one.by , one.key_number );
 			}
 			if ( was && was !== this.account && !this.keysThere.has( was ) ) this.keysThere.set( was , await Keys.of( was ).catch( () => null ) );
+			// The secret can be sealed for an account that was merged into this one.
+			for ( const { member , number } of keys ) if ( this.isMine( member ) && member !== this.account && !this.keysThere.get( member )?.all.has( number ) ) this.keysThere.set( member , await Keys.of( member , this.keysThere.has( member ) ).catch( () => null ) );
 			const { hash , list: { number } } = all.at( -1 );
 			const wasSure = seen ? seen.sure ?? seen.number : known.sure ?? 0;
 			const sure = this.isApart ? number : this.sureOf( all , wasSure );
@@ -119,7 +121,7 @@ class SharedLists {
 	// oneself. Of a list that this browser has never seen, it is whoever made it or is known here.
 	mayProve( versions , sure , account ) {
 		if ( account === this.account || Trust.isOwner( this.account , account ) ) return true;
-		if ( sure > 0 ) return ListText.isManagedBy( versions[ sure - 1 ].list , account );
+		if ( sure > 0 ) return this.isManagedBy( versions[ sure - 1 ].list , account , true );
 		return account === versions[ 0 ].by || [ "vouched" , "seen" ].includes( Trust.accounts.get( `${this.account} ${account}` )?.state );
 	}
 
@@ -162,7 +164,8 @@ class SharedLists {
 			if ( before?.isHosts ) throw new CannotOpen();
 			const signer = await Trust.signerOf( this.account , ask , by , key_number );
 			if ( list.id !== id || !signer || !await Crypt.check( signer , "list.text" , [ text ] , Crypt.fromBase64( signature ) ) ) throw new CannotOpen();
-			ListText.follows( list , before , by , Trust.isOwner( this.account , by ) );
+			if ( before && !this.isManagedBy( before.list , by , true ) ) await Trust.again( this.account , ask , by );
+			ListText.follows( list , before , this.actsAs( before?.list , by , true ) , Trust.isOwner( this.account , by ) );
 			return { list , text , hash: Crypt.hashText( text ) , by , key_number };
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
@@ -236,7 +239,7 @@ class SharedLists {
 	// not get to see it.
 	checkSaved( text , { id , number , members } ) {
 		const saved = this.lists.get( id )?.versions[ number - 1 ];
-		const isGone = !this.lists.has( id ) && ListText.rights( { members } , this.account , Date.now() , ( group ) => this.newest( group ) ) === null;
+		const isGone = !this.lists.has( id ) && this.rightsIn( { members } , this.account , Date.now() , ( group ) => this.newest( group ) ) === null;
 		if ( !isGone && saved?.hash !== Crypt.hashText( text ) ) throw this.bad( id );
 	}
 
@@ -317,7 +320,8 @@ class SharedLists {
 		const { newest: key_number , all } = this.keys;
 		const old = before?.list;
 		const list = { id , kind: old?.kind ?? kind , number: ( old?.number ?? 0 ) + 1 , previous: before?.hash ?? null , secret: old?.secret , members };
-		const manages = !old || ListText.isManagedBy( old , this.account );
+		const as = this.actsAs( old , this.account );
+		const manages = !old || ListText.isManagedBy( old , as );
 		const isNew = !old || manages && Boolean( isShut || this.lists.get( id ).said.due || ListText.needsNewSecret( list , old ) || await this.isDue( id , ask ) );
 		let secret;
 		if ( isNew ) {
@@ -328,7 +332,7 @@ class SharedLists {
 		const text = JSON.stringify( list );
 		try {
 			const { person } = await Trust.root( this.account );
-			ListText.follows( ListText.read( text ) , before , this.account , person === null );
+			ListText.follows( ListText.read( text ) , before , as , person === null );
 		} catch ( error ) {
 			if ( !( error instanceof WrongList ) ) throw error;
 			const said = { no_manager: "Somebody has to manage it." , not_allowed: "Only somebody who manages it can change it." }[ error.code ] ?? error.message;
@@ -393,7 +397,7 @@ class SharedLists {
 		for ( const { member , secret , number , key } of keys ) {
 			if ( secret !== newest ) continue;
 			try {
-				const own = member === this.account ? this.keys : member === was ? this.keysThere.get( was ) : null;
+				const own = member === this.account ? this.keys : member === was || this.isMine( member ) ? this.keysThere.get( member ) : null;
 				const pair = own ? Keys.boxOf( own.all.get( number ) ) : this.boxOf( member , number );
 				return Crypt.openBox( pair , "list.key" , [ id , secret , member ] , Crypt.fromBase64( key ) );
 			} catch ( error ) {
@@ -422,10 +426,52 @@ class SharedLists {
 		return Crypt.subkey( this.secret( id , number ) , "list.collection" , collection );
 	}
 
+	// Accounts that were merged. Lists go on naming the one that went, and the other one stands for it.
+
+	// isMine says whether an account is this one, or was merged into it.
+	isMine( account ) {
+		return Trust.isSelf( this.account , account );
+	}
+
+	// actsAs gives the account of a list as which another one changes it: the one that manages it, or else
+	// one that is on it. What the host has for that is in src/lists/stands.rs.
+	actsAs( list , account , isEver = false ) {
+		if ( !list || ListText.isManagedBy( list , account ) ) return account;
+		const behind = Trust.behind( this.account , account , isEver ).map( ( one ) => one.account );
+		const isOn = ( one ) => Boolean( ListText.member( list , `account ${one}` ) );
+		return behind.find( ( one ) => ListText.isManagedBy( list , one ) ) ?? ( isOn( account ) ? account : behind.find( isOn ) ) ?? account;
+	}
+
+	isManagedBy( list , account , isEver = false ) {
+		return ListText.isManagedBy( list , this.actsAs( list , account , isEver ) );
+	}
+
+	// rightsIn gives what an account may do by a list, with what those may that were merged into it. With
+	// `isEver` it is the most that any of them could. Otherwise it is the less of two rights, unless the
+	// more was picked, or nobody else manages the list.
+	rightsIn( list , account , now , group , isEver = false ) {
+		const order = ( { can } ) => ListText.RIGHTS.indexOf( can );
+		const behind = Trust.behind( this.account , account , isEver );
+		const own = new Set( [ account , ...behind.map( ( one ) => one.account ) ] );
+		const isAlone = list.members.every( ( { account , manages } ) => !manages || own.has( account ) );
+		let found = ListText.rights( list , account , now , group );
+		for ( const { account: other , takes_more } of behind ) {
+			const more = ListText.rights( list , other , now , group );
+			if ( !found || !more ) {
+				found ??= more;
+				continue;
+			}
+			const takesMost = isEver || takes_more || isAlone && ( found.manages || more.manages );
+			const can = ( order( found ) > order( more ) ) === takesMost ? found.can : more.can;
+			found = { can , manages: takesMost ? found.manages || more.manages : found.manages && more.manages };
+		}
+		return found;
+	}
+
 	// rights gives what an account may do now, or null.
 	rights( id , account = this.account , now = Date.now() ) {
 		const list = this.newest( id );
-		const own = list && ListText.rights( list , account , now , ( group ) => this.newest( group ) );
+		const own = list && this.rightsIn( list , account , now , ( group ) => this.newest( group ) );
 		return own || !list || account !== this.account ? own : this.inherited( id , now );
 	}
 
@@ -462,7 +508,7 @@ class SharedLists {
 		const groups = list.members.filter( ( { group } ) => group ).map( ( { group } ) => this.lists.get( group )?.versions ?? [] );
 		const longest = Math.max( 1 , ...groups.map( ( { length } ) => length ) );
 		for ( let at = 0; at < longest; at++ ) {
-			const found = ListText.rights( list , account , -Infinity , ( group ) => this.lists.get( group )?.versions[ at ]?.list );
+			const found = this.rightsIn( list , account , -Infinity , ( group ) => this.lists.get( group )?.versions[ at ]?.list , true );
 			if ( found && ( !most || ListText.RIGHTS.indexOf( found.can ) > ListText.RIGHTS.indexOf( most.can ) ) ) most = found;
 		}
 		return most;
