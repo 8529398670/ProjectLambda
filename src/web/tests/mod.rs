@@ -11,6 +11,7 @@ mod client;
 mod clients;
 mod contract;
 mod crowded;
+mod everyone;
 mod exporting;
 mod fetchers;
 mod files;

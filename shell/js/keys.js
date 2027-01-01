@@ -17,7 +17,13 @@ const Keys = {
 			this.made = Owner.believe( () => this.make( Owner.secret , Owner.found.accounts , Owner.version.list.key_number ) );
 		}
 		const found = ( await this.made ).get( account );
-		if ( !found ) throw Owner.wrong();
+		if ( !found ) {
+			if ( fresh ) throw Owner.wrong();
+			// Somebody can have added this account while the shell was open.
+			await Owner.catchUp();
+			await Owner.giveKeys();
+			return this.of( account , true );
+		}
 		return found;
 	},
 

@@ -16,6 +16,7 @@ mod security;
 mod trash;
 mod undo;
 mod usage;
+mod why;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,7 +49,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 62 ] = [
+const VERBS: [ ( &str , bool , Do ); 63 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -68,6 +69,7 @@ const VERBS: [ ( &str , bool , Do ); 62 ] = [
 	( "collections.save" , true , Manage::save_collection ) ,
 	( "collections.set_mode" , true , Manage::set_mode ) ,
 	( "data.key" , false , Manage::data_key ) ,
+	( "everyone.add" , true , |manage , call , input| manage.people().add_to_instance( call , input ) ) ,
 	( "exports.all" , false , Manage::all_exports ) ,
 	( "exports.make" , true , Manage::make_export ) ,
 	( "exports.remove" , true , Manage::remove_export ) ,
@@ -115,14 +117,20 @@ const VERBS: [ ( &str , bool , Do ); 62 ] = [
 ];
 
 /// Those for everybody who manages people. Each asks for itself where the caller does.
-const FOR_MANAGERS: [ ( &str , bool , Do ); 7 ] = [
+const FOR_MANAGERS: [ ( &str , bool , Do ); 13 ] = [
 	( "app_rights.list" , false , Manage::app_rights ) ,
 	( "app_rights.save" , true , Manage::save_app_rights ) ,
 	( "attention.mine" , false , Manage::own_attention ) ,
+	( "everyone.do" , true , Manage::do_many ) ,
+	( "everyone.list" , false , Manage::everyone ) ,
+	( "everyone.look" , false , Manage::look_at_member ) ,
+	( "everyone.preview" , false , Manage::preview_many ) ,
+	( "everyone.rename" , true , |manage , call , input| manage.people().rename_person( call , input ) ) ,
+	( "everyone.undo" , true , |manage , call , input| manage.people().undo_many( call , input ) ) ,
 	( "members.hand_over" , true , Manage::hand_over ) ,
 	( "members.left" , false , Manage::left_behind ) ,
-	( "members.look" , false , Manage::look_at_member ) ,
 	( "members.remove" , true , Manage::remove_member ) ,
+	( "why.look" , false , Manage::why ) ,
 ];
 
 /// Those that have bytes beside them. They change nothing that has to be told.
@@ -294,7 +302,7 @@ impl Manage {
 
 	/// The person or the app that something is done with, before it is done.
 	fn about_whom( &self , name: &str , input: &Input ) -> Result<String> {
-		if name.starts_with( "members." ) {
+		if name.starts_with( "members." ) || name == "everyone.rename" {
 			return self.people().name_of_account( input );
 		}
 		let app = optional_id( input , "app" )?.and_then( |id| self.apps().name_of( id ) );

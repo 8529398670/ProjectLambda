@@ -193,6 +193,35 @@ class SharedLists {
 		}
 	}
 
+	// move saves the next version of two groups in one step, so that nobody is in both or in neither.
+	// `parts` has { id , change , isShut } of the first and of the second one.
+	async move( ask , parts ) {
+		for ( let left = SharedLists.TRIES; ; left-- ) {
+			const [ at , numbers ] = [ Date.now() , new Map( [ ...this.lists.keys() ].map( ( id ) => [ id , this.number( id ) ] ) ) ];
+			const made = [];
+			for ( const { id , change , isShut } of parts ) {
+				const before = this.lists.get( id ).versions.at( -1 );
+				made.push( { id , before , input: await this.write( ask , { id } , before , change( before.list.members ) , [] , { isShut } ) } );
+			}
+			try {
+				await ask( "groups.move" , { from: made[ 0 ].input , to: made[ 1 ].input } );
+			} catch ( error ) {
+				if ( error.code !== "changed" || left === 0 ) throw error;
+				this.keys = await Keys.of( this.account , true );
+				if ( error.details.member ) Trust.accounts.delete( `${this.account} ${error.details.member}` );
+				await this.load( ask , parts.map( ( { id } ) => ( { id } ) ) , true );
+				continue;
+			}
+			await this.load( ask , parts.map( ( { id } ) => ( { id } ) ) , true );
+			for ( const { before , input } of made ) {
+				const list = JSON.parse( input.text );
+				this.checkSaved( input.text , list );
+				await this.renewed( list , before.list , at , numbers , input.keys );
+			}
+			return;
+		}
+	}
+
 	// checkSaved throws if the host did not keep a list that it took. Whoever is not on it any more does
 	// not get to see it.
 	checkSaved( text , { id , number , members } ) {

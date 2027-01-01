@@ -140,6 +140,18 @@ impl People {
 		self.pick.read().unwrap_or_else( PoisonError::into_inner ).clone()
 	}
 
+	/// What the pick says for a person in an instance, and whether that was picked for them alone.
+	pub( super ) fn show_counts( &self , instance: Uuid , person: Uuid ) -> Json {
+		let Some( pick ) = self.pick() else { return Json::Null };
+		let ( own , usual ) = ( pick.counts( instance , Some( person ) ) , pick.counts( instance , None ) );
+		Json::object( [
+			( "host_access" , own.host_access.as_str().into() ) ,
+			( "key_access" , own.key_access.as_str().into() ) ,
+			( "owner_recovery" , own.owner_recovery.as_str().into() ) ,
+			( "is_own" , ( own != usual ).into() ) ,
+		])
+	}
+
 	/// Whether the owner can bring somebody back into their docs. One secret opens everything that
 	/// a person has, so one instance that says no is enough.
 	pub( super ) fn may_recover( &self , tx: &Tx , person: Uuid ) -> Result<bool> {

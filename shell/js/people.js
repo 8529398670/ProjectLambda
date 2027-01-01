@@ -6,9 +6,6 @@ const PeopleList = {
 	// From the most to the least.
 	ROLES: [ "owner" , "instance-admin" , "admin" , "user" , "viewer" ],
 
-	// From how many people on there is a field to find one.
-	MANY: 9,
-
 	// The instance that is shown, for whoever manages several.
 	instance: "",
 
@@ -28,7 +25,7 @@ const PeopleList = {
 		const [ people , services ] = [ false , true ].map( ( isService ) => members.items.filter( ( { is_service } ) => is_service === isService ) );
 		return [
 			places.length > 1 && this.choice( places , place ),
-			this.members( people , { ...place , groups: apps.groups } , own ),
+			await Everyone.card( place , { groups: apps.groups , apps: apps.items } , places.length > 1 , own ),
 			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
 			this.isAtLeast( place.role , "instance-admin" ) && ApiKeys.services( services , place ),
 			this.isAtLeast( place.role , "instance-admin" ) && await Webhooks.card( place ),
@@ -75,26 +72,6 @@ const PeopleList = {
 			Shell.open();
 		});
 		return select;
-	},
-
-	members( members , place , own ) {
-		const rows = members.map( ( one ) => Build.row( {
-			icon: one.is_self ? "person-check" : "person",
-			name: one.name,
-			details: [ this.roleName( one.role ) , one.is_owner && one.role !== "owner" && Text.get( "people.of_owner" ) , one.used_at && Text.get( "people.used" , { time: Build.time( one.used_at ) } ) , !one.is_over && this.ending( one ) ],
-			problem: one.is_over && this.ending( one ),
-			open: () => Manage.enter( () => Person.show( one.id ) ),
-		}));
-		const find = Build.input( "" , "search" );
-		find.classList.add( "mb-2" );
-		find.placeholder = Text.get( "people.find" );
-		find.setAttribute( "aria-label" , Text.get( "people.find" ) );
-		find.addEventListener( "input" , () => {
-			const words = find.value.trim().toLowerCase();
-			for ( const [ at , row ] of rows.entries() ) row.hidden = !members[ at ].name.toLowerCase().includes( words );
-		});
-		const invite = own && Build.button( Text.get( "invites.make" ) , () => Manage.enter( () => Invites.form( place , own ) ) , "btn-primary" );
-		return Build.card( place.name , members.length >= this.MANY && find , Build.rows( rows , "" ) , invite ? Build.buttons( invite ) : Build.line( Text.get( "invites.no_account" ) , "mt-3" ) );
 	},
 
 	// left has a line for each person who was removed and still has docs here.
@@ -170,16 +147,25 @@ const Limits = {
 	SIZES: [ "storage" , "memory" ],
 	KINDS: [ "storage" , "requests" , "running" , "queue" , "memory" , "cpu" ],
 
-	card( heading , { limits , usual } , save ) {
+	// fields gives the fields for all of them, and what they say.
+	fields( limits , usual ) {
 		const fields = this.KINDS.map( ( kind ) => {
 			const isSize = this.SIZES.includes( kind );
-			const shown = ( value ) => value === null ? "" : String( isSize ? value / this.GB : value );
+			const shown = ( value ) => ( value ?? null ) === null ? "" : String( isSize ? value / this.GB : value );
 			const input = Object.assign( Build.input( shown( limits[ kind ] ) , "number" ) , { min: 0 , step: isSize ? "any" : 1 , placeholder: shown( usual[ kind ] ) } );
 			return { kind , input , value: () => input.value === "" ? null : Math.round( Number( input.value ) * ( isSize ? this.GB : 1 ) ) };
 		});
-		return InstanceList.form( heading , Text.get( "editor.save" ) , () => save( Object.fromEntries( fields.map( ( { kind , value } ) => [ kind , value() ] ) ) ),
+		return {
+			shown: Build.make( "div" , "shell-filter" , ...fields.map( ( { kind , input } ) => Build.field( Text.get( `limits.${kind}` ) , input ) ) ),
+			read: () => Object.fromEntries( fields.map( ( { kind , value } ) => [ kind , value() ] ) ),
+		};
+	},
+
+	card( heading , { limits , usual } , save ) {
+		const fields = this.fields( limits , usual );
+		return InstanceList.form( heading , Text.get( "editor.save" ) , () => save( fields.read() ),
 			Build.line( Text.get( "limits.help" ) , "mb-3" ),
-			Build.make( "div" , "shell-filter" , ...fields.map( ( { kind , input } ) => Build.field( Text.get( `limits.${kind}` ) , input ) ) ),
+			fields.shown,
 		);
 	},
 };

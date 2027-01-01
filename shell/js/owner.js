@@ -61,6 +61,29 @@ const Owner = {
 			await this.renew().catch( ( error ) => console.error( error ) );
 		}
 		if ( this.isOpen ) await OwnerKey.keepUp( this.found ?? await this.catchUp() ).catch( ( error ) => console.error( error ) );
+		if ( this.isOpen ) await this.giveKeys().catch( ( error ) => console.error( error ) );
+	},
+
+	// giveKeys makes the keys of accounts that somebody else made for this person. The host says which
+	// they are, so none that this browser knows as somebody else's gets any.
+	async giveKeys() {
+		const { without_keys: ids = [] } = this.found ?? await this.catchUp();
+		if ( ids.length === 0 ) return;
+		for ( const id of ids ) {
+			const before = await Firsts.of( "persons" , id );
+			if ( before && before.person !== ( this.version.list.person ?? "owner" ) ) throw this.wrong();
+			for ( let left = this.TRIES; left > 0; left-- ) {
+				try {
+					await Transport.send( "accounts.save_key" , await this.account( id , this.version.list.key_number , this.secret ) );
+					break;
+				} catch ( error ) {
+					// Another device made a newer key in the meantime.
+					if ( error.code !== "changed" || left === 1 ) throw error;
+					await this.catchUp();
+				}
+			}
+		}
+		await this.catchUp();
 	},
 
 	// read asks for the lists from one that is known. With `canBeOld` the last answer is enough if

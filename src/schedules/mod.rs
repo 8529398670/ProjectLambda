@@ -24,7 +24,7 @@ use serde::{ Deserialize , Serialize };
 use self::due::Known;
 use self::record::Schedule;
 pub( crate ) use self::record::{
-	Does , after_restore , entries_seen , forget_account , rights_of , size_of ,
+	Does , after_restore , entries_seen , forget_account , rights_of , show_for , size_of ,
 };
 pub use self::times::Cron;
 pub( crate ) use self::undo::{ Changed , take_back };

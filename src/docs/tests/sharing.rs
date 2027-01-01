@@ -699,3 +699,31 @@ fn everybody_can_do_what_the_rules_say() {
 		assert_eq!( got.into_iter().collect::<Vec<_>>() , want );
 	}
 }
+
+#[ test ]
+fn a_move_between_groups_is_one_step() {
+	let crew = Crew::new();
+	let first = Draft::first( G , "group" , json!( [ manager( ONE ) , member( OTHER , "change" ) ] ) );
+	let second = Draft::first( M , "group" , json!( [ manager( ONE ) ] ) );
+	crew.save_all( ONE , &first , &[] );
+	crew.save_all( ONE , &second , &[] );
+	let is_in = |group: Uuid| {
+		let read = crew.read( ONE , group );
+		let last = read[ "versions" ].as_array().unwrap().last().unwrap()[ "text" ].to_string();
+		last.contains( &OTHER.to_string() )
+	};
+	let out = first.next( json!( [ manager( ONE ) ] ) , false );
+	let into = second.next( json!( [ manager( ONE ) , member( OTHER , "change" ) ] ) , false );
+	let both = |by: Uuid , from: &Draft , to: &Draft , keys: &[ ( Uuid , u64 ) ]| json!( { "from": crew.sent( by , from , &[] ) , "to": crew.sent( by , to , keys ) } );
+	let there = [ ( OTHER , 2 ) ];
+	// Whoever manages neither, or only the first one, moves nobody.
+	let wrong = crew.on( THREE , "groups.move" , &both( THREE , &out , &into , &there ) );
+	assert_eq!( code( wrong ) , "not_allowed" );
+	// If the second one is out of date, the first stays too.
+	assert_eq!( code( crew.on( ONE , "groups.move" , &both( ONE , &out , &second , &[] ) ) ) , "changed" );
+	assert_eq!( ( is_in( G ) , is_in( M ) ) , ( true , false ) );
+	assert_eq!( code( crew.on( ONE , "groups.move" , &both( ONE , &out , &out , &[] ) ) ) , "bad_input" );
+
+	crew.on( ONE , "groups.move" , &both( ONE , &out , &into , &there ) ).unwrap();
+	assert_eq!( ( is_in( G ) , is_in( M ) ) , ( false , true ) );
+}

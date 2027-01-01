@@ -13,23 +13,59 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lists;
 use crate::notices::{ Notice , Thing };
-use crate::people::{ Instance , Other , Rank };
+use crate::people::{ Instance , Member , Other , Rank };
 use crate::wire::{ Call , Failure , Input };
 
 /// From how full it is somebody's storage is worth a line, in percent.
 const NEARLY_FULL: u64 = 90;
 
 impl Manage {
-	/// The page of one person.
+	/// The table of everyone whom the caller manages.
+	pub( super ) fn everyone( &self , call: &Call , input: &Input ) -> Result<Json> {
+		self.people().list_everyone( call , input , &|member , app| self.opens( member , app ) )
+	}
+
+	fn opens( &self , member: &Member , app: Uuid ) -> Result<bool> {
+		let is_there = !member.is_over && self.apps().is_in( app , member.instance );
+		Ok( is_there && self.people().may_open( member , app )? )
+	}
+
+	/// Who one change for many would reach.
+	pub( super ) fn preview_many( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let has_app = |app , instance| self.apps().is_in( app , instance );
+		let opens = |member: &Member , app| self.opens( member , app );
+		self.people().preview_many( call , input , &opens , &has_app )
+	}
+
+	/// Does it.
+	pub( super ) fn do_many( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let has_app = |app , instance| self.apps().is_in( app , instance );
+		let opens = |member: &Member , app| self.opens( member , app );
+		let ( gone , answer ) = self.people().do_many( call , input , &opens , &has_app )?;
+		let left = self.after_removing( gone )?;
+		let Json::Object( mut answer ) = answer else { return Ok( answer ) };
+		answer.insert( "left".to_owned() , left.into() );
+		Ok( Json::Object( answer ) )
+	}
+
+	/// The page of one person. The owner gets every instance that the person is in.
 	pub( super ) fn look_at_member( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let ( id , account , mut shown ) = self.people().look_at_member( call , input )?;
-		let instance = self.people().instance( id );
-		let instance =
-			instance.ok_or_else( || Failure::not_found( "There is no such instance." ) )?;
+		let ( _ , account , others , mut shown ) = self.people().look_at_member( call , input )?;
+		let mut places = Vec::new();
+		for other in others {
+			places.push( Json::Object( self.look_at_place( other )? ) );
+		}
+		shown.extend( self.look_at_place( account )? );
+		shown.insert( "places".to_owned() , Json::List( places ) );
+		Ok( Json::Object( shown ) )
+	}
+
+	fn look_at_place( &self , account: Uuid ) -> Result<crate::json::Object> {
+		let mut shown = self.people().show_place( account )?;
 		let opened: BTreeMap<_ , _> = self.people().opened_by( account )?.into_iter().collect();
 		let member = self.people().member_in( account )?;
 		let mut apps = Vec::new();
-		for ( app , name , _ ) in self.apps().in_instance( id ) {
+		for ( app , name , _ ) in self.apps().in_instance( member.instance ) {
 			apps.push( Json::object( [
 				( "id" , app.into() ) ,
 				( "name" , name.into() ) ,
@@ -38,14 +74,17 @@ impl Manage {
 			]));
 		}
 		shown.insert( "apps".to_owned() , Json::List( apps ) );
-		shown.insert( "use".to_owned() , self.people().show_use( &instance , account )? );
-		shown.insert( "instance".to_owned() , instance.to_json() );
-		Ok( Json::Object( shown ) )
+		Ok( shown )
 	}
 
 	/// Removes somebody, and says what they leave behind.
 	pub( super ) fn remove_member( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let gone = self.people().remove_member( call , input )?;
+		Ok( Json::object( [ ( "left" , self.after_removing( gone )?.into() ) ] ) )
+	}
+
+	/// Takes removed accounts off the lists, and counts the docs that they leave.
+	fn after_removing( &self , gone: Vec<( Uuid , Uuid )> ) -> Result<u64> {
 		let mut sum = 0;
 		for ( instance , account ) in gone {
 			let Some( instance ) = self.people().instance( instance ) else { continue };
@@ -56,7 +95,7 @@ impl Manage {
 			sum += docs_of( &left );
 			self.forget_if_done( &left , account )?;
 		}
-		Ok( Json::object( [ ( "left" , sum.into() ) ] ) )
+		Ok( sum )
 	}
 
 	/// Once nothing is left that they would open, the keys of a removed account go.

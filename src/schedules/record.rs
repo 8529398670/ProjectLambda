@@ -10,6 +10,7 @@ use serde::{ Deserialize , Serialize };
 use super::Cron;
 use crate::docs::{ Allowed , Wanted , closed_among };
 use crate::encryption::{ Uuid , short_hash };
+use crate::json::Json;
 use crate::people::Instance;
 use crate::store::{ Database , SCHEDULES , SCHEDULES_DUE , Tx , WriteTx };
 use crate::wire::Access;
@@ -253,6 +254,19 @@ pub fn all( tx: &Tx , account: Option<Uuid> ) -> Result<Vec<( Uuid , Schedule )>
 	let prefix = account.map( |account| account.as_bytes().to_vec() ).unwrap_or_default();
 	let found = tx.list::<Schedule>( SCHEDULES , &prefix , None , usize::MAX )?;
 	found.into_iter().map( |( place , one )| Ok( ( id_in( &place )? , one ) ) ).collect()
+}
+
+/// The schedules and triggers of an account, for the page of its person.
+pub fn show_for( tx: &Tx , account: Uuid ) -> Result<Json> {
+	let shown = all( tx , Some( account ) )?.into_iter().map( |( _ , one )| {
+		Json::object( [
+			( "name" , one.shown_name().into() ) ,
+			( "is_trigger" , one.is_trigger().into() ) ,
+			( "is_paused" , one.paused.is_some().into() ) ,
+			( "ran_at" , one.ran.into() ) ,
+		])
+	});
+	Ok( Json::List( shown.collect() ) )
 }
 
 fn id_in( place: &[ u8 ] ) -> Result<Uuid> {

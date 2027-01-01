@@ -355,6 +355,12 @@ impl Failure {
 		}
 	}
 
+	/// For a change of many people that would not do any more what its preview said.
+	#[ must_use ]
+	pub fn other_outcome() -> Self {
+		Self::new( 409 , "changed" , "Something changed since the preview. Look at it again." )
+	}
+
 	/// For a doc that was signed with an old key of the account. Gives the number of the
 	/// newest.
 	#[ must_use ]

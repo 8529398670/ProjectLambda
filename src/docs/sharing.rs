@@ -368,20 +368,62 @@ impl Docs {
 		Ok( all.into_iter().map( |one| ( one.id , one.key_number ) ).collect() )
 	}
 
-	/// Saves a new version of a list, that a browser of the account signed.
-	pub( super ) fn save_list( &self , call: &Call , input: &Input ) -> Result<Json> {
-		let reach = call.reach()?;
-		let instance = self.instance( reach )?;
-		let change = lists::Change::read( input )?;
+	/// Whoever signs a list, with what they are in the instance.
+	fn signer( &self , reach: &Reach , instance: &Instance ) -> Result<lists::Signer> {
 		let role = self.people.role_of( reach.account )?;
-		let from = lists::Signer {
+		Ok( lists::Signer {
 			account: reach.account ,
 			keys: self.people.account_keys( reach.account )? ,
 			is_owner: role == Role::Owner ,
 			is_admin: role >= Role::Admin ,
 			is_viewer: role == Role::Viewer ,
 			everyone: lists::everyone_of( instance.id ) ,
-		};
+		})
+	}
+
+	/// Moves somebody from one group into another. Both signed versions are saved together, so
+	/// nobody is in both or in neither.
+	pub( super ) fn move_to_group( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let read = |name| lists::Change::read( &Input::from( input.object( name )?.clone() ) );
+		let ( out , into ) = ( read( "from" )? , read( "to" )? );
+		let wrong = || Failure::bad_input( "to" , "Name two different groups." );
+		let ( first , second ) = ( out.group().ok_or_else( wrong )? , into.group().ok_or_else( wrong )? );
+		if first.0 == second.0 {
+			return Err( wrong().into() );
+		}
+		let from = self.signer( reach , &instance )?;
+		let known = self.known_in( instance.id )?;
+		instance.database.update( |tx| {
+			let mut size = 0;
+			for change in [ &out , &into ] {
+				size += if change.needs_room( tx )? { change.size() } else { 0 };
+			}
+			if size > 0 {
+				let room = self.settings.space.left_in( Stage::OnlyDocs )?;
+				room.checked_sub( size ).ok_or_else( Failure::out_of_space )?;
+				self.people.take_storage( tx , reach.account , size )?;
+			}
+			let now = trusted_now();
+			out.save( tx , &from , &known , now )?;
+			into.save( tx , &from , &known , now )
+		})?;
+		self.people.came_to( second.0 , &second.1 )?;
+		// An app can be for a group only.
+		self.people.end_lost( instance.id )?;
+		if instance.follows().opens_any() {
+			self.people.close_escrow( &instance )?;
+		}
+		Ok( Json::Null )
+	}
+
+	/// Saves a new version of a list, that a browser of the account signed.
+	pub( super ) fn save_list( &self , call: &Call , input: &Input ) -> Result<Json> {
+		let reach = call.reach()?;
+		let instance = self.instance( reach )?;
+		let change = lists::Change::read( input )?;
+		let from = self.signer( reach , &instance )?;
 		let known = self.known_in( instance.id )?;
 		let ( group , size , list ) = ( change.group() , change.size() , change.id() );
 		let share = shares::read_what( reach , &instance , input , list )?;

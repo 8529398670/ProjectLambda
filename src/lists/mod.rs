@@ -17,8 +17,9 @@ pub( crate ) use along::{
 pub( crate ) use check::{ check_all , has_version };
 pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
 pub( crate ) use groups::{
-	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , heir_of , is_in_any ,
-	is_lost , made_groups , missing_in , people_on , place , rename_group , size_of , waits_for ,
+	Everyone , NamedBy , delete_group , due , everyone_of , group_for , groups_of , groups_with_members ,
+	heir_of , is_in_any , is_lost , made_groups , missing_in , people_on , place , rename_group , size_of ,
+	waits_for ,
 };
 pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due , mark_renewed };
 pub( crate ) use sight::Sight;

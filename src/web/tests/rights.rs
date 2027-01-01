@@ -104,6 +104,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"notices.open" ,
 			"notices.read" ,
 			"notices.test" ,
+			"accounts.save_key" ,
+			"everyone.undo" ,
 			"members.places" ,
 			"owner.read" ,
 			"owner.save" ,
@@ -143,6 +145,10 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 		&[
 			"app_rights.list" ,
 			"app_rights.save" ,
+			"everyone.do" ,
+			"everyone.list" ,
+			"everyone.preview" ,
+			"everyone.rename" ,
 			"instances.limits" ,
 			"invites.cancel" ,
 			"invites.extend" ,
@@ -151,7 +157,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"members.hand_over" ,
 			"members.left" ,
 			"members.list" ,
-			"members.look" ,
+			"everyone.look" ,
+			"why.look" ,
 			"members.make_link" ,
 			"members.remove" ,
 			"members.reset_second" ,
@@ -291,6 +298,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"docs.open_up" ,
 			"groups.delete" ,
 			"lists.keys" ,
+			"groups.move" ,
 			"groups.rename" ,
 			"notices.send" ,
 			"boxes.close" ,
@@ -472,6 +480,12 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 		let link = host.people.invite( &short_name , Some( "user" ) ).unwrap().address;
 		let secret = link.split_once( "#invite=" ).unwrap().1.split_once( "&host=" ).unwrap().0;
 		input[ "id" ] = crate::keys::Credential::parse_host( secret ).unwrap().id.to_string().into();
+	}
+	if [ "everyone.preview" , "everyone.do" ].contains( &verb ) {
+		input[ "accounts" ] = json!( [ account.to_string() ] );
+		input[ "change" ] = json!( { "what": "role" , "role": "viewer" } );
+		let seen = owner.shell( host , "everyone.preview" , &input );
+		input[ "hash" ] = seen[ "result" ][ "hash" ].clone();
 	}
 	if verb == "members.hand_over" {
 		let removed = owner.shell( host , "members.remove" , &input );

@@ -276,6 +276,27 @@ impl People {
 		Ok( gone )
 	}
 
+	/// Takes accounts away, and all that somebody had whose last place it was.
+	pub( super ) fn take_away_all(
+		&self ,
+		tx: &WriteTx ,
+		accounts: Vec<( Uuid , Account )> ,
+	) -> Result<()> {
+		let people: BTreeSet<_> = accounts.iter().map( |( _ , one )| one.person ).collect();
+		for ( id , account ) in accounts {
+			self.take_away( tx , id , account )?;
+		}
+		for person in people {
+			if !has_place( tx , person , &read_person( tx , person )? )? {
+				end_all_of( tx , person , Way::Removed )?;
+				end_links_for( tx , person )?;
+				forget_all_ways( tx , person )?;
+				notices::forget_person( tx , person )?;
+			}
+		}
+		Ok( () )
+	}
+
 	/// Moves an account to those that are gone. Its keys stay as long as something waits for them.
 	pub( super ) fn take_away( &self , tx: &WriteTx , id: Uuid , account: Account ) -> Result<()> {
 		looks::hand_on( tx , account.person , id )?;

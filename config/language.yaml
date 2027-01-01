@@ -576,6 +576,7 @@ people:
   body: Invite people, see who is there, and choose what they can open and use.
   link: Show the people
   find: Find somebody
+  nobody: Nobody here fits.
   used: "Last active {time}"
   of_owner: An account of the owner of this host
   ends: "Until {day}"
@@ -603,8 +604,113 @@ people:
   key_heading: The fingerprint of your key
   key_help: If you ever start over with a new key, people are asked if it is really yours. They can compare it with this.
 
+everyone:
+  you: You
+  everywhere: In all instances
+  filter: Show only some
+  any: Any
+  role: Role
+  group: Group
+  app: App
+  unused_days: Not active
+  days: "For {count} days"
+  sort: Order
+  by_name: By name
+  by_role: By role
+  by_used: Last active first
+  more: Show more
+  pick: "Choose {name}"
+  all: "Choose all {count}"
+  none: Choose nobody
+  change: "Change {count}"
+  heading: "Change {count} people"
+  what: What to change
+  do_role: Role
+  do_end: End date
+  do_app: Who can open an app
+  do_groups: Groups
+  do_limits: Limits
+  do_remove: Remove them
+  do_rename: Name
+  can_open: They can open it
+  cannot_open: They cannot open it
+  no_group: No group
+  out: Take them out of
+  into: Put them into
+  groups_help: With both, each one moves in a single step.
+  remove_help: They are out at once, and this cannot be undone. You then choose who gets their docs.
+  look: See who will change
+  preview: Before it happens
+  will: "Will change: {count}"
+  not: "Will not change: {count}"
+  unknown: Somebody who is gone
+  sure_change: "Change {count}"
+  sure_remove: "Remove {count}"
+  other_outcome: Something changed in the meantime. This is how it is now.
+  done: "Changed: {count}."
+  done_left: "Changed: {count}. {left} docs wait for you to say who gets them."
+  undone: "People: {count}."
+  passed: "Changed since, so they stay: {count}."
+  why_gone: They are not here any more.
+  why_self: Nobody changes themselves here.
+  why_service: It is a service account.
+  why_role_too_low: Your role is not high enough for this.
+  why_same: It is like this already.
+  why_above: You cannot give more than what is usual here.
+  why_is_admin: Admins can open every app.
+  why_no_app: Their instance does not have this app.
+  why_other_instance: The group is in another instance.
+  why_not_managed: You do not manage the group.
+  why_not_in_group: They are not in the group.
+
+why:
+  heading: Why can't they open this?
+  what: What they want to open
+  by_link: A link
+  link: The link
+  link_help: Copy it from the address bar, or have them send it to you.
+  look: Find out
+  opens: Nothing is in the way. They can open it.
+  no_such_thing: There is no such thing in this instance.
+  no_app: This instance does not have the app.
+  "off": "{app} is switched off for {name}."
+  limited: "{app} is only for some people and groups, and {name} is not one of them."
+  place_ended: "The time of {name} in this instance is over."
+  not_shared: "It is not shared with {name}. It belongs to {owner}, who can share it."
+  share_ended: "It was shared with {name}, but that time is over. It belongs to {owner}, who can share it again."
+  in_trash: "It is in the trash. It belongs to {owner}, who can put it back."
+  no_key: "It is shared with {name}, but no device of theirs has its key yet. It comes once {owner} opens the host."
+  open_it: Let them open it
+  no_end: Take the end date away
+
 person:
   invited_by: "Invited by {name}"
+  name: Name
+  name_help: They are told that you changed it, and can change it again. The name for signing in stays.
+  groups: "In: {names}"
+  can_open: "Apps: {names}"
+  runs: Keys for scripts, and what runs by itself
+  never_used: Never used
+  schedule: Runs at its times
+  trigger: Runs when something changes
+  paused: Paused
+  ran: "Ran last {time}"
+  pick: What you picked for all docs
+  pick_own: This was picked for this person alone.
+  pick_usual: This is what everybody in this instance has.
+  host_none: The host cannot open their end-to-end docs.
+  host_chosen: The host can open the end-to-end docs that they choose.
+  host_all: The host can open all of their end-to-end docs.
+  keys_none: Keys for scripts cannot open end-to-end docs.
+  keys_chosen: Keys for scripts can open the end-to-end docs that they choose.
+  keys_all: Keys for scripts can open all of their end-to-end docs.
+  back_on: You can bring them back into their docs.
+  back_off: You cannot bring them back into their docs.
+  add_heading: Add to another instance
+  add_help: They need no invite, because they have a sign-in already. Their docs there open once a browser of theirs was here.
+  add_groups: Groups there
+  add: Add them
+  added: They are added.
   joined: "Joined {time}"
   end_heading: End date
   end: Until
@@ -652,6 +758,7 @@ limits:
   heading: Limits
   of_instance: Limits for everybody here
   help: An empty field takes the usual number, which is shown in gray.
+  help_many: These replace the limits that they have. An empty field takes the usual number.
   storage: Storage in GB
   requests: Requests a minute
   running: Lambdas at the same time
@@ -702,6 +809,8 @@ notices:
   helped: "{names} made a link that signs in as you, {time}. If you did not ask for it, look at your devices in My account."
   reset: "{names} switched your codes for signing in off, {time}. You can set them up again in My account."
   unlock: "{names} ended the wait after too many wrong tries, {time}. If those were not yours, look at your devices in My account."
+  renamed: "{names} changed what you are called here, {time}. You can change it again in My account."
+  placed: "{names} added you to another instance, {time}. It is with your other ones on the home screen."
   added: "A new way to sign in as you was made in a browser that came with somebody else's link, {time}. If that was not you, remove it in My account."
   read: I have read it
   ends: "Your time in {instance} ends on {day}. An admin can change that."
@@ -1259,6 +1368,8 @@ told:
   own_storage_full: "Your storage in {instance} is nearly full."
   place_ended: "The time of {name} in {instance} is over since {day}."
   place_ends: "The time of {name} in {instance} ends on {day}."
+  placed: "{name} added you to another instance. It is with your other ones on the home screen."
+  renamed: "{name} changed what you are called here. You can change it again in My account."
   reset: "{name} switched your codes for signing in off. You can set them up again in My account."
   schedule_closed: "{name} is paused, because you cannot open its app or its lambda is gone."
   schedule_key: "{name} is paused, because the API key that made it was stopped, has ended, or cannot run it any more."
@@ -1294,6 +1405,10 @@ activity:
   did_collections_set_mode: Changed who can read a collection
   did_devices_end: Signed out a device
   did_export: Made an export
+  did_everyone_add: Added somebody to another instance
+  did_everyone_do: Changed several people at once
+  did_everyone_rename: Gave somebody another name
+  did_everyone_undo: Took back a change of people, or made it again
   did_exports_make: Made an export
   did_follow: Lets it take new versions
   did_go_back: Went back to a version

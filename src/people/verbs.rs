@@ -23,13 +23,16 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 64 ] = [
+		let verbs: [ ( Verb , Do ); 65 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
 			}) ,
 			( session( "accounts.list" , false , false ) , |people , call , _| {
 				people.list_accounts( call )
+			}) ,
+			( session( "accounts.save_key" , true , false ) , |people , call , input| {
+				people.save_account_key( call , input )
 			}) ,
 			( session( "accounts.make" , true , false ) , |people , call , input| {
 				people.make_account( call , input )

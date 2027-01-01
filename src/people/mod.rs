@@ -2,10 +2,12 @@
 //! in, and the links and sessions they sign in with.
 
 mod accounts;
+mod adding;
 mod along;
 mod app_keys;
 mod app_rights;
 mod device;
+mod everyone;
 mod holders;
 mod instances;
 mod invites;
@@ -14,6 +16,7 @@ mod leaving;
 mod limits;
 mod links;
 mod looks;
+mod many;
 mod members;
 mod passes;
 mod passkeys;
@@ -33,6 +36,7 @@ pub( crate ) mod start_over;
 mod tests;
 mod trust;
 mod verbs;
+pub( crate ) use app_rights::Shut;
 pub( crate ) use picking::{ Changed , Preview };
 pub( crate ) use roles::Role as Rank;
 #[ cfg( test ) ]

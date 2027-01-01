@@ -101,7 +101,7 @@ impl Crew {
 	}
 
 	/// What a browser sends for a version, with a key for everybody of `for_whom`.
-	fn sent( &self , by: Uuid , draft: &Draft , for_whom: &[ ( Uuid , u64 ) ] ) -> Value {
+	pub( super ) fn sent( &self , by: Uuid , draft: &Draft , for_whom: &[ ( Uuid , u64 ) ] ) -> Value {
 		let text = draft.text();
 		let key = |( id , number ): &( Uuid , u64 )| json!( { "member": id.to_string() , "number": number , "key": "AAAA" } );
 		let mut input = json!( {
@@ -264,7 +264,7 @@ impl Crew {
 		}
 	}
 
-	fn sees( &self , account: Uuid , id: &str ) -> bool {
+	pub( super ) fn sees( &self , account: Uuid , id: &str ) -> bool {
 		let input = json!( { "collection": "cards" , "id": id } );
 		let found = self.host().send_as( name_of( account ) , "docs.get" , &input );
 		assert!( found.is_ok() || found.as_ref().is_err_and( |error| error.code == "not_found" ) );

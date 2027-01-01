@@ -98,6 +98,19 @@ pub( crate ) fn made_groups( tx: &Tx ) -> Result<Vec<( Uuid , String )>> {
 	Ok( found )
 }
 
+/// The same with who is in each.
+pub( crate ) fn groups_with_members( tx: &Tx ) -> Result<Vec<( Uuid , String , Vec<Uuid> )>> {
+	let mut found = Vec::new();
+	for ( id , name ) in made_groups( tx )? {
+		if let Some( ( _ , list ) ) = find( tx , id )?
+			&& list.kind == Kind::Group
+		{
+			found.push( ( id , name , list.accounts().collect() ) );
+		}
+	}
+	Ok( found )
+}
+
 /// Which of these accounts are not in a group yet, if `manager` can put them there.
 pub( crate ) fn missing_in(
 	tx: &Tx ,

@@ -184,6 +184,18 @@ impl From<Added> for Json {
 	}
 }
 
+/// How many parts of a link can be the ID of a doc.
+const MOST_PARTS: usize = 20;
+
+/// What a link leads to.
+pub( crate ) struct Target {
+	pub app: Uuid ,
+	/// Those that its page lists.
+	pub collections: Vec<String> ,
+	/// What can be the ID of a doc.
+	pub parts: Vec<String> ,
+}
+
 impl Apps {
 	/// Reads every app.
 	///
@@ -293,6 +305,43 @@ impl Apps {
 			}
 		}
 		Ok( () )
+	}
+
+	/// What a link leads to in an instance, read like the shell reads an address. There is nothing if
+	/// it leads elsewhere.
+	pub( crate ) fn target_of( &self , link: &str , instance: &Instance ) -> Option<Target> {
+		let link = link.trim();
+		let ( link , after ) = link.split_at( link.find( [ '?' , '#' ] ).unwrap_or( link.len() ) );
+		let own = self.list().into_iter().find_map( |app| {
+			let rest = link.strip_prefix( app.address.as_deref()? )?;
+			( rest.is_empty() || rest.starts_with( '/' ) ).then( || ( app , rest.to_owned() ) )
+		});
+		let ( app , path , is_at_app ) = match own {
+			Some( ( app , rest ) ) => ( Some( app ) , rest , true ) ,
+			None => {
+				let path = link.strip_prefix( self.people.address() ).unwrap_or( link ).to_owned();
+				( None , path , false )
+			}
+		};
+		let path = if path.is_empty() { "/" } else { &path };
+		let ( app , address ) = if is_at_app {
+			( app? , paths::read_at_app( path )? )
+		} else {
+			let ( slug , address ) = paths::read( path )?;
+			( self.find( slug )? , address )
+		};
+		let is_here = app.instances.contains( &instance.id )
+			&& address.instance.is_none_or( |name| instance.answers_to( name ) );
+		let ( _ , page , view ) = paths::find( &app.pages , address.rest ).filter( |_| is_here )?;
+		let page = self.pieces().by_id( *page )?;
+		// Pages put the ID of a doc in the path or behind it.
+		let parts = view.split( '/' ).chain( after.split( [ '?' , '#' , '&' , '=' , '/' ] ) );
+		let parts = parts.filter( |part| !part.is_empty() ).take( MOST_PARTS ).map( str::to_owned );
+		Some( Target {
+			app: app.id ,
+			collections: page.collections.keys().cloned().collect() ,
+			parts: parts.collect() ,
+		})
 	}
 
 	fn find( &self , slug: &str ) -> Option<Arc<App>> {

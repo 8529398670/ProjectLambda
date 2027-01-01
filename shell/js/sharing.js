@@ -265,18 +265,24 @@ const Sharing = {
 			// The group itself was picked by its name too.
 			await this.sureOf( page , context , changed , list?.kind === "group" ? [ what.id ] : [] );
 		}
+		return this.insist( page , context , [ what.id ] , () => context.lists.save( context.ask , what , change , { ...more , isShut } ) , { isQuiet , isSilent } );
+	},
+
+	// insist saves one list or two, and asks what has to be asked before that works.
+	async insist( page , context , ids , work , { isQuiet = false , isSilent = false } = {} ) {
 		for ( ; ; ) {
-			const before = context.lists.newest( what.id )?.secret.number;
+			const before = ids.map( ( id ) => context.lists.newest( id )?.secret.number );
 			try {
-				const saved = await context.lists.save( context.ask , what , change , { ...more , isShut } );
+				const saved = await work();
 				// Whoever left has no list any more.
-				if ( before && saved?.secret.number > before ) await Links.follow( context , what.id );
+				for ( const [ at , id ] of ids.entries() ) if ( before[ at ] && context.lists.newest( id )?.secret.number > before[ at ] ) await Links.follow( context , id );
 				return saved;
 			} catch ( error ) {
 				if ( error.code === "unproven_list" && !isQuiet ) {
 					// The one that is saved gets a new secret now if it needs one. A group on it does not.
-					if ( error.details.list !== what.id ) await this.proven( context , error.details.list );
-					else if ( !await this.believe( context , what.id ) ) throw error;
+					const { list } = error.details;
+					if ( !ids.includes( list ) ) await this.proven( context , list );
+					else if ( !await this.believe( context , list ) ) throw error;
 					continue;
 				}
 				if ( error.code !== "unchecked" || isSilent ) throw error;
@@ -290,6 +296,25 @@ const Sharing = {
 				}
 			}
 		}
+	},
+
+	// changeGroups changes one group, or two of them in one step. `changes` has { id , members } for
+	// each, where a member without rights goes.
+	async changeGroups( page , changes ) {
+		if ( changes.length === 1 ) return this.changeGroup( page , { id: changes[ 0 ].id , members: changes[ 0 ].members } , true );
+		const context = await this.open( page );
+		const parts = [];
+		for ( const { id , members: wanted } of changes ) {
+			const { members } = await this.group( context , id );
+			if ( !members.some( ( { account , manages } ) => account === context.me && manages ) ) throw this.refuse( "not_allowed" , "Only somebody who manages the group can change it." );
+			const change = ( now ) => this.apply( now , wanted );
+			parts.push( { id , change , isShut: await Picks.shuts( page , context , id , change ) } );
+		}
+		if ( parts.some( ( { isShut } ) => isShut ) ) await this.askShut( page );
+		const added = changes.flatMap( ( { members } ) => members.filter( ( { can } ) => can !== null ) );
+		await this.check( page , context , added );
+		await this.sureOf( page , context , added , changes.map( ( { id } ) => id ) );
+		return this.insist( page , context , changes.map( ( { id } ) => id ) , () => context.lists.move( context.ask , parts ) );
 	},
 
 	// allow asks once for each app and person or group before a page gives something to them, and

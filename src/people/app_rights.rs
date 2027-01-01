@@ -25,30 +25,87 @@ pub( super ) struct Rights {
 	off: BTreeSet<Uuid> ,
 }
 
+/// Why somebody cannot open an app that their instance has.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub( crate ) enum Shut {
+	/// They are switched off for it.
+	Off ,
+	/// It is only for some, and they are not among those.
+	Limited ,
+}
+
 impl Rights {
-	/// Admins always can, or nobody could look what is wrong.
-	fn lets(
+	/// The first rule that keeps somebody out, if any does. Admins always can open it, or nobody
+	/// could look what is wrong.
+	fn shuts(
 		&self ,
 		account: Uuid ,
 		role: Role ,
 		is_in: impl FnOnce( &BTreeSet<Uuid> ) -> Result<bool> ,
-	) -> Result<bool> {
+	) -> Result<Option<Shut>> {
 		if role >= Role::Admin {
-			return Ok( true );
+			return Ok( None );
 		}
 		if self.off.contains( &account ) {
-			return Ok( false );
+			return Ok( Some( Shut::Off ) );
 		}
 		if !self.is_limited || self.people.contains( &account ) {
-			return Ok( true );
+			return Ok( None );
 		}
-		if self.groups.is_empty() { Ok( false ) } else { is_in( &self.groups ) }
+		let is_in = !self.groups.is_empty() && is_in( &self.groups )?;
+		Ok( ( !is_in ).then_some( Shut::Limited ) )
 	}
 
 	/// Takes an account out, and says whether it was in it.
 	pub fn forget( &mut self , account: Uuid ) -> bool {
 		let was_off = self.off.remove( &account );
 		self.people.remove( &account ) || was_off
+	}
+}
+
+/// What the rights of an app say of one account by itself.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
+pub( super ) struct Allowed {
+	is_limited: bool ,
+	is_chosen: bool ,
+	is_off: bool ,
+}
+
+impl Allowed {
+	pub fn read( tx: &Tx , app: Uuid , instance: Uuid , account: Uuid ) -> Result<Self> {
+		let rights = rights_of( tx , app , instance )?;
+		Ok( Self {
+			is_limited: rights.is_limited ,
+			is_chosen: rights.people.contains( &account ) ,
+			is_off: rights.off.contains( &account ) ,
+		})
+	}
+
+	/// The same once the app is opened or closed to them.
+	pub fn changed( self , open: bool ) -> Self {
+		if open {
+			Self { is_chosen: self.is_chosen || self.is_limited , is_off: false , ..self }
+		} else {
+			Self { is_off: true , ..self }
+		}
+	}
+
+	/// Saves it for this account, and leaves everybody else as they are.
+	pub fn save( self , tx: &WriteTx , app: Uuid , instance: Uuid , account: Uuid ) -> Result<()> {
+		let mut rights = rights_of( tx , app , instance )?;
+		rights.forget( account );
+		if self.is_chosen {
+			rights.people.insert( account );
+		}
+		if self.is_off {
+			rights.off.insert( account );
+		}
+		let place = place_of( app , instance );
+		if rights == Rights::default() {
+			tx.delete( APP_RIGHTS , &place )
+		} else {
+			tx.put( APP_RIGHTS , &place , &rights )
+		}
 	}
 }
 
@@ -123,8 +180,13 @@ impl People {
 	///
 	/// Those of the disk.
 	pub fn may_open( &self , member: &Member , app: Uuid ) -> Result<bool> {
+		Ok( self.what_shuts( member , app )?.is_none() )
+	}
+
+	/// The same, with the rule that says no.
+	pub( crate ) fn what_shuts( &self , member: &Member , app: Uuid ) -> Result<Option<Shut>> {
 		let rights = self.database.view( |tx| rights_of( tx , app , member.instance ) )?;
-		rights.lets( member.id , Role::read( &member.role ) , |groups| {
+		rights.shuts( member.id , Role::read( &member.role ) , |groups| {
 			self.is_in( member.instance , member.id , groups )
 		})
 	}
@@ -198,7 +260,8 @@ impl People {
 			own == instance
 				&& role.zip( rights ).is_some_and( |( ( _ , one ) , ( _ , rights ) )| {
 					let is_in = |groups: &_| self.is_in( instance , account , groups );
-					!rights.lets( account , Role::read( &one.role ) , is_in ).unwrap_or( false )
+					let shut = rights.shuts( account , Role::read( &one.role ) , is_in );
+					!matches!( shut , Ok( None ) )
 				})
 		})
 	}

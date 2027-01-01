@@ -91,6 +91,18 @@ impl People {
 		Ok( found )
 	}
 
+	/// The account that an admin asks about, with its instance and what the admin is there.
+	pub( crate ) fn whom_to_explain(
+		&self ,
+		call: &Call ,
+		input: &Input ,
+	) -> Result<( Uuid , std::sync::Arc<super::Instance> , Role )> {
+		let from = call.signed_in()?.person;
+		let found = self.database.view( |tx| self.member_to_see( tx , from , input ) )?;
+		let instance = self.instance( found.account.instance ).ok_or_else( no_member )?;
+		Ok( ( found.id , instance , found.own ) )
+	}
+
 	pub( super ) fn change_member(
 		&self ,
 		call: &Call ,
@@ -214,12 +226,13 @@ impl People {
 		Ok( shown.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )
 	}
 
-	/// What the page of one person shows, without what the apps know. It gives the instance too.
+	/// What the page of one person shows, without what the apps know. It gives the instance too, and
+	/// the other accounts of the person if it is the owner who looks.
 	pub( crate ) fn look_at_member(
 		&self ,
 		call: &Call ,
 		input: &Input ,
-	) -> Result<( Uuid , Uuid , crate::json::Object )> {
+	) -> Result<( Uuid , Uuid , Vec<Uuid> , crate::json::Object )> {
 		let from = call.signed_in()?.person;
 		self.database.view( |tx| {
 			let Found { id , account , own } = self.member_to_see( tx , from , input )?;
@@ -238,20 +251,19 @@ impl People {
 				None => None ,
 			};
 			// Admins do not get to know about other instances.
-			let mut places = Vec::new();
+			let mut others = Vec::new();
 			if own == Role::Owner {
-				for ( place , other ) in tx.all::<Account>( ACCOUNTS )? {
-					let instance = self.instance( other.instance );
-					if let Some( instance ) = instance.filter( |_| other.person == account.person )
-					{
-						places.push( Json::object( [
-							( "account" , Uuid::from_slice( &place )?.into() ) ,
-							( "instance" , instance.name().into() ) ,
-							( "role" , other.role.into() ) ,
-						]));
-					}
-				}
+				let mut all = super::start_over::accounts_of( tx , account.person )?;
+				all.sort_by_key( |( other , one )| ( one.made , *other ) );
+				let there =
+					all.into_iter().filter( |( _ , one )| self.instance( one.instance ).is_some() );
+				others.extend( there.map( |( other , _ )| other ).filter( |other| *other != id ) );
 			}
+			let pick = if own == Role::Owner && !read_person( tx , account.person )?.service {
+				self.show_counts( account.instance , account.person )
+			} else {
+				Json::Null
+			};
 			let may_help = self.may_help( tx , from , account.person )?;
 			let second =
 				if may_help { self.show_second_of( tx , account.person )? } else { Json::Null };
@@ -260,13 +272,44 @@ impl People {
 				( "joined_at" , account.made.into() ) ,
 				( "invited_by" , maker.into() ) ,
 				( "devices" , Json::List( devices.collect() ) ) ,
-				( "places" , Json::List( places ) ) ,
+				( "pick" , pick ) ,
 				( "may_help" , may_help.into() ) ,
 				( "own_role" , own.as_str().into() ) ,
 			];
 			shown.extend( more.into_iter().map( |( name , value )| ( name.to_owned() , value ) ) );
-			Ok( ( account.instance , id , shown ) )
+			Ok( ( account.instance , id , others , shown ) )
 		})
+	}
+
+	/// What is only in one instance: what somebody is there, their keys for scripts and what runs for
+	/// them. It has names and times, and nothing of what is in their docs.
+	pub( crate ) fn show_place( &self , id: Uuid ) -> Result<crate::json::Object> {
+		let now = ( self.now )();
+		let ( account , zone , keys ) = self.database.view( |tx| {
+			let account: Account = tx.get( ACCOUNTS , id.as_bytes() )?.ok_or_else( no_member )?;
+			let zone = read_person( tx , account.person )?.time_zone;
+			Ok( ( account , zone , crate::api_keys::show_for( tx , id , now )? ) )
+		})?;
+		let instance = self.instance( account.instance ).ok_or_else( no_member )?;
+		let ( groups , runs ) = instance.database.view( |tx| {
+			let groups = crate::lists::groups_with_members( tx )?;
+			Ok( ( groups , crate::schedules::show_for( tx , id )? ) )
+		})?;
+		let groups = groups.into_iter().filter( |( .. , members )| members.contains( &id ) );
+		let groups = groups
+			.map( |( group , name , _ )| Json::object( [ ( "id" , group.into() ) , ( "name" , name.into() ) ] ) );
+		let shown = [
+			( "account" , id.into() ) ,
+			( "instance" , instance.to_json() ) ,
+			( "role" , account.role.as_str().into() ) ,
+			( "ends" , account.ends.map( |day| day.to_string() ).into() ) ,
+			( "is_over" , account.is_over( &zone , now ).into() ) ,
+			( "groups" , Json::List( groups.collect() ) ) ,
+			( "keys" , keys ) ,
+			( "schedules" , runs ) ,
+			( "use" , self.show_use( &instance , id )? ) ,
+		];
+		Ok( shown.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )
 	}
 
 	/// Whether somebody may help another one to sign in. That gets into every instance where the

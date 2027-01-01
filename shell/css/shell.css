@@ -649,6 +649,23 @@ button.shell-row:hover strong {
 	border-top: 1px solid var(--host-border);
 }
 
+/* A row with a tick before it, for changing many at once. */
+.shell-ticked {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.shell-ticked > .shell-row {
+	flex: 1;
+	min-width: 0;
+}
+
+.shell-ticked > input {
+	flex: none;
+	margin: 0;
+}
+
 .shell-check {
 	padding-top: 0.25rem;
 	padding-bottom: 0.25rem;

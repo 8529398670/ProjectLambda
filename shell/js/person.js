@@ -2,7 +2,7 @@
 // of what is in their docs.
 const Person = {
 	async show( account ) {
-		const one = await Transport.send( "members.look" , { account } );
+		const one = await Transport.send( "everyone.look" , { account } );
 		if ( one.id !== account ) throw Firsts.bad( "The host gave another person than the one that was opened." );
 		await Called.hear( one.instance.id , [ one ] );
 		const isOwner = one.own_role === "owner";
@@ -22,13 +22,19 @@ const Person = {
 			this.about( one ),
 			one.may_change && this.role( one ),
 			one.may_change && this.end( one ),
+			one.may_change && this.rename( one ),
 			this.apps( one.apps ),
+			!one.is_owner && Why.card( one ),
+			this.runs( one ),
 			this.storage( one.use , one.role === "owner" ),
 			mayLimit && Limits.card( Text.get( "limits.heading" ) , one.use , async ( limits ) => {
 				await Transport.send( "members.set_limits" , { account , limits } );
 				Manage.leave( Text.get( "editor.saved" ) );
 			}),
 			this.devices( one ),
+			this.pick( one ),
+			...one.places.map( ( place ) => this.place( place ) ),
+			isOwner && !one.is_owner && await this.add( one ),
 			one.may_help && Second.ofMember( one ),
 			one.may_help && this.help( one , isOwner ),
 			one.may_change && this.remove( one ),
@@ -78,10 +84,77 @@ const Person = {
 			one.joined_at && Text.get( "person.joined" , { time: Build.time( one.joined_at ) } ),
 			one.used_at && Text.get( "people.used" , { time: Build.time( one.used_at ) } ),
 			PeopleList.ending( one ),
+			one.groups.length > 0 && Text.get( "person.groups" , { names: one.groups.map( ( { name } ) => name ).join( ", " ) } ),
 		];
-		const places = one.places.filter( ( { account } ) => account !== one.id );
-		return Build.card( "" , ...lines.filter( Boolean ).map( ( text ) => Build.line( text , "" ) ),
-			places.length > 0 && Build.make( "div" , "mt-3" , Build.rows( places.map( ( { account , instance , role } ) => Build.row( { icon: "buildings" , name: instance , details: [ PeopleList.roleName( role ) ] , open: () => Manage.enter( () => this.show( account ) ) } ) ) , "" ) ) );
+		return Build.card( "" , ...lines.filter( Boolean ).map( ( text ) => Build.line( text , "" ) ) );
+	},
+
+	// place is what they are in another instance, for the owner.
+	place( { account , instance , role , groups , ends , is_over , apps , use } ) {
+		const lines = [
+			PeopleList.roleName( role ),
+			groups.length > 0 && Text.get( "person.groups" , { names: groups.map( ( { name } ) => name ).join( ", " ) } ),
+			PeopleList.ending( { ends , is_over } ),
+			Text.get( "person.used" , { used: Build.bytes( use.used ) } ),
+			Text.get( "person.can_open" , { names: apps.filter( ( { may_open } ) => may_open ).map( ( { name } ) => name ).join( ", " ) || "–" } ),
+		];
+		return Build.card( instance?.name ?? "" , ...lines.filter( Boolean ).map( ( text ) => Build.line( text , "" ) ) , Build.buttons( Build.button( Text.get( "attention.open" ) , () => Manage.enter( () => this.show( account ) ) ) ) );
+	},
+
+	rename( { id , name } ) {
+		const field = Build.input( name );
+		field.maxLength = 100;
+		return InstanceList.form( Text.get( "person.name" ) , Text.get( "editor.save" ) , async () => {
+			if ( field.value.trim() === "" ) return field.focus();
+			await Called.sure( null , [ id ] );
+			await Transport.send( "everyone.rename" , { account: id , name: field.value } );
+			Manage.leave( Text.get( "editor.saved" ) );
+		} , Build.field( Text.get( "person.name" ) , field , Text.get( "person.name_help" ) ) );
+	},
+
+	// runs has the keys for scripts, and what runs without them.
+	runs( { keys , schedules } ) {
+		if ( keys.length + schedules.length === 0 ) return null;
+		const ofKeys = keys.map( ( { name , used_at } ) => Build.row( { icon: "key" , name , details: [ used_at ? Text.get( "devices.used" , { time: Build.time( used_at ) } ) : Text.get( "person.never_used" ) ] } ) );
+		const others = schedules.map( ( { name , is_trigger , is_paused , ran_at } ) => Build.row( { icon: is_trigger ? "lightning" : "clock" , name , details: [ Text.get( is_paused ? "person.paused" : is_trigger ? "person.trigger" : "person.schedule" ) , ran_at && Text.get( "person.ran" , { time: Build.time( ran_at ) } ) ] } ) );
+		return Build.card( Text.get( "person.runs" ) , Build.rows( [ ...ofKeys , ...others ] , "" ) );
+	},
+
+	// pick says what the owner's overall pick means for them.
+	pick( { pick } ) {
+		if ( !pick ) return null;
+		const lines = [ Text.get( `person.host_${pick.host_access}` ) , Text.get( `person.keys_${pick.key_access}` ) , Text.get( `person.back_${pick.owner_recovery}` ) , Text.get( pick.is_own ? "person.pick_own" : "person.pick_usual" ) ];
+		return Build.card( Text.get( "person.pick" ) , ...lines.map( ( text ) => Build.line( text , "" ) ) );
+	},
+
+	// add puts them into one more instance, without an invite.
+	async add( one ) {
+		const { items } = await Transport.send( "members.places" );
+		const there = new Set( [ one.instance.id , ...one.places.map( ( { instance } ) => instance?.id ) ] );
+		const others = items.filter( ( { id } ) => !there.has( id ) );
+		if ( others.length === 0 ) return null;
+		const instance = Build.select( others.map( ( { id , name } ) => [ id , name ] ) , others[ 0 ].id );
+		const role = PeopleList.roles( "owner" , "user" );
+		const groups = Build.make( "div" , "" );
+		let chosen = () => [];
+		const draw = async () => {
+			const { id } = others.find( ( { id } ) => id === instance.value );
+			const { groups: all } = await Transport.send( "app_rights.list" , { instance: id } );
+			await Called.hear( id , all );
+			if ( id !== instance.value ) return;
+			const made = PeopleList.groups( all );
+			chosen = made.chosen;
+			groups.replaceChildren( ...[ made.field( "person.add_groups" ) ].filter( Boolean ) );
+		};
+		instance.addEventListener( "change" , () => { draw().catch( ( error ) => Manage.tell( Screen.sayingOf( error ) ) ); } );
+		await draw();
+		return InstanceList.form( Text.get( "person.add_heading" ) , Text.get( "person.add" ) , async () => {
+			await Called.sure( null , [ one.id ] );
+			const [ into , wanted ] = [ instance.value , chosen() ];
+			const { id: account } = await Transport.send( "everyone.add" , { account: one.id , instance: into , role: role.value } );
+			for ( const group of wanted ) await Everyone.sign( { into: group } , [ { instance: into , account } ] );
+			Manage.leave( Text.get( "person.added" ) );
+		} , Build.line( Text.get( "person.add_help" ) , "mb-3" ) , Build.field( Text.get( "instances.one" ) , instance ) , Build.field( Text.get( "instances.role" ) , role ) , groups );
 	},
 
 	role( { id , role , own_role } ) {
@@ -165,6 +238,6 @@ const Person = {
 			Manage.leave( Text.get( left > 0 ? "person.removed_left" : "person.removed" , { count: left } ) );
 		});
 		return Build.card( Text.get( "instances.remove_heading" ) , Build.line( Text.get( "person.remove_help" , { instance: instance.name } ) , "" ),
-			Build.buttons( button( "person.remove_here" ) , places.length > 1 && button( "person.remove_everywhere" , { everywhere: true } ) ) );
+			Build.buttons( button( "person.remove_here" ) , places.length > 0 && button( "person.remove_everywhere" , { everywhere: true } ) ) );
 	},
 };

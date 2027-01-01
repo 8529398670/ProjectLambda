@@ -5,7 +5,11 @@ test.use( { isAlone: "removed" } );
 test.setTimeout( 180_000 );
 const set = ( frame , id , title ) => run( frame , ( id , title ) => host.docs.set( "cards" , id , { title } ).then( () => "" ) , id , title );
 const watch = ( page ) => page.evaluate( () => { window.asked = []; Ask.show = async ( heading , text ) => { window.asked.push( text ); return false; }; } );
-const keepUp = ( page ) => page.evaluate( () => Sharing.keepUp( Page.current ) );
+// The page does the same by itself from time to time, and a second one at that moment would do nothing.
+const keepUp = ( page ) => page.evaluate( async () => {
+	await navigator.locks.request( `lambda-lists ${Page.current.me.id}` , () => {} );
+	await Sharing.keepUp( Page.current );
+});
 const capture = ( page , id ) => page.evaluate( async ( id ) => {
 	const collection = Docs.collection( Page.current , { collection: "cards" } );
 	await Docs.sync( Page.current , collection );
@@ -79,6 +83,8 @@ for ( const isLaundered of [ false , true ] ) test( `A: a forged version${isLaun
 		const id = `a-${isLaundered}`;
 		const group = await makeManagedGroup( { owner , mine , other } , id );
 		const old = await capture( owner , id );
+		// Without having seen the group before, a browser signs nothing for it after a removal unless the person says so.
+		await listNow( page , old.list );
 		// The host lets Alex make the new secret, and not the owner.
 		await refuseCalls( owner , "^lists\\.save$" );
 		await removeDevice( owner );

@@ -168,6 +168,11 @@ async function test( name , old ) {
 			if ( people ) {
 				const problem = differs( people.seen , await lookAtPeople( client , people.instance ) );
 				check( `${name}: people, invites and rights` , !problem , problem );
+				// For 30 days it can go back.
+				if ( people.changed && Date.now() - Date.parse( seen.steps[ 0 ].at ) < JOBS ) {
+					const { count } = await client.send( "everyone.undo" , { direction: "undo" } );
+					check( `${name}: a change of several people goes back` , count === people.changed , `${count} of ${people.changed}` );
+				}
 			}
 			const newest = await stateOf( client , page );
 			for ( let at = newestSteps - 1; at >= 0; at-- ) {

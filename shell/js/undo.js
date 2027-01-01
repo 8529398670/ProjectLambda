@@ -228,12 +228,12 @@ const Undo = {
 		return new HostError( 0 , { code: "needs_host" , message: Text.get( "waiting.needs_host" ) , source: "browser" } );
 	},
 
-	// takeSetting is for the screens of the host, where only the owner changes something.
+	// takeSetting is for the screens of the host. That for people has changes of its own.
 	async takeSetting( direction , where ) {
 		if ( !await Manage.canLeave() || where !== this.where() ) return false;
 		let done;
 		try {
-			done = await Transport.send( "settings.undo" , { direction } );
+			done = location.pathname === "/_host/people" ? await Everyone.undo( direction ) : await Transport.send( "settings.undo" , { direction } );
 		} catch ( error ) {
 			if ( ![ "nothing_to_undo" , "not_allowed" , "not_signed_in" ].includes( error.code ) ) throw error;
 			this.say( Text.get( `undo.nothing_to_${direction}` ) );
@@ -241,7 +241,8 @@ const Undo = {
 		}
 		// What the screen shows is from before.
 		await Shell.open();
-		this.tellDone( done , { label: done.name , changed: [] } , direction );
+		if ( done.more ) this.tellDone( { is_here: true } , { label: done.label , changed: [] } , direction , done.more );
+		else this.tellDone( done , { label: done.name , changed: [] } , direction );
 		return true;
 	},
 

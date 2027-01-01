@@ -128,7 +128,15 @@ async function manage( account , groups ) {
 	await client.send( "instances.set_limits" , { instance: instance.id , limits: { running: 9 } } );
 	const { items: apps } = await client.send( "app_rights.list" , { instance: instance.id } );
 	await client.send( "app_rights.save" , { instance: instance.id , app: apps[ 0 ].id , is_limited: true , people: [] , groups , off: [] } );
-	return { instance: instance.id , seen: await lookAtPeople( client , instance.id ) };
+	// One change of several people that can be undone, and somebody who is in one more instance without
+	// keys there.
+	const { items: members } = await client.send( "members.list" , { instance: instance.id } );
+	const input = { accounts: members.filter( ( { role } ) => role === "user" ).map( ( { id } ) => id ) , change: { what: "limits" , limits: { requests: 400 } } };
+	const { hash } = await client.send( "everyone.preview" , input );
+	const { count: changed } = await client.send( "everyone.do" , { ...input , hash } );
+	const { items: all } = await client.send( "instances.all" , {} );
+	await client.send( "everyone.add" , { account , instance: all.find( ( { name } ) => name === "Lab" ).id , role: "user" } );
+	return { instance: instance.id , changed , seen: await lookAtPeople( client , instance.id ) };
 }
 
 // addSafer lets somebody join with a group link, who then has every way to sign in without one.

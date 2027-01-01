@@ -16,7 +16,7 @@ for ( const isLying of [ false , true ] ) test( `removing Mallory${isLying ? ", 
 				Transport.send = async function( verb , input , ...rest ) {
 					if ( verb === "members.remove" ) return { left: 0 };
 					const answer = await send.call( this , verb , input , ...rest );
-					if ( verb === "members.look" && isLying ) return { ...answer , id: alex , places: [ { ...answer.places[ 0 ] , account: alex } ] };
+					if ( verb === "everyone.look" && isLying ) return { ...answer , id: alex , places: [ { ...answer , account: alex } ] };
 					return answer;
 				};
 				Manage.leave = () => {};

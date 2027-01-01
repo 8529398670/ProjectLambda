@@ -30,7 +30,7 @@ const Notices = {
 	},
 
 	show( { helped , ending } ) {
-		const texts = { link: "notices.helped" , reset: "notices.reset" , unlock: "notices.unlock" , added: "notices.added" };
+		const texts = { link: "notices.helped" , reset: "notices.reset" , unlock: "notices.unlock" , added: "notices.added" , renamed: "notices.renamed" , placed: "notices.placed" };
 		const lines = Object.entries( texts ).map( ( [ kind , text ] ) => {
 			const those = helped.filter( ( { what } ) => what === kind );
 			const names = [ ...new Set( those.map( ( { by } ) => by ) ) ].join( ", " );

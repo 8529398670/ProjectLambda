@@ -208,6 +208,16 @@ pub( crate ) fn names_for( all: &[ ( Vec<u8> , Record ) ] , account: Uuid , now:
 	own.map( |record| record.name.clone() ).collect()
 }
 
+/// The keys of an account that did not end, by name and last use, for the page of its person.
+pub( crate ) fn show_for( tx: &Tx , account: Uuid , now: Timestamp ) -> Result<Json> {
+	let all = tx.all::<Record>( API_KEYS )?;
+	let own = all.iter().filter( |( _ , one )| one.accounts.contains( &account ) && !one.is_over( now ) );
+	let shown = own.map( |( _ , one )| {
+		Json::object( [ ( "name" , one.name.as_str().into() ) , ( "used_at" , one.used.into() ) ] )
+	});
+	Ok( Json::List( shown.collect() ) )
+}
+
 /// Whether a key is there, did not end, and is for an account.
 pub( crate ) fn is_good_for( tx: &Tx , key: Uuid , account: Uuid , now: Timestamp ) -> Result<bool> {
 	let found: Option<Record> = tx.get( API_KEYS , key.as_bytes() )?;

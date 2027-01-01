@@ -334,6 +334,13 @@ fn every_verb_with_the_ids_of_someone_else() {
 		) ,
 		( "groups.rename" , json!( { "id": doc , "name": "Mine" } ) ) ,
 		( "groups.delete" , json!( { "id": doc } ) ) ,
+		(
+			"groups.move" ,
+			json!( {
+				"from": { "text": "{}" , "signature": "AAAA" , "key_number": 1 , "keys": [] } ,
+				"to": { "text": "{}" , "signature": "AAAA" , "key_number": 1 , "keys": [] } ,
+			}) ,
+		) ,
 		( "docs.changes" , after( "after" , json!( "" ) ) ) ,
 		( "docs.batch" , json!( { "changes": [ { "verb": "docs.put" , "input": whole } ] } ) ) ,
 		(

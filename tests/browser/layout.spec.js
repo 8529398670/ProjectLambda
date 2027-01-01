@@ -391,8 +391,11 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				const answers = {
 					"members.places": { items: [ place , { ...place , id: "y" } ] },
 					"members.list": { items: members , role: "owner" },
+					"everyone.list": { items: members.filter( ( { is_service } ) => !is_service ).map( ( { id , name , role , ends , is_over , may_change , ...rest } ) => ( { ...rest , name , places: [ "x" , "y" ].map( ( at ) => ( { account: id + ( at === "x" ? "" : "2" ) , instance: { id: at , name } , name , role , groups: [ { id: "g" , name } ] , ends , is_over , may_change } ) ) } ) ) , next: "more" , count: 1000 },
+					"everyone.preview": { will: members.slice( 1 , 4 ).map( ( { id , name } ) => ( { account: id , name , instance: { id: "x" , name } } ) ) , not: [ "role_too_low" , "above" ].map( ( why ) => ( { account: why , name , instance: { id: "x" , name } , why } ) ) , hash: "h" },
+					"why.look": { why: "no_key" , app: "a" , name , owner: name },
 					"members.left": { items: [ { account: "z" , name , at , docs: 1000 , sealed: 1000 , apps: [ { name , docs: 1000 } , { name , docs: 1000 } ] } ] },
-					"members.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , places: [ { account: "b" , instance: name , role: "user" } , { account: "q" , instance: name , role: "instance-admin" } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
+					"everyone.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , groups: [ { id: "g" , name } ] , keys: [ { name , used_at: at } , { name , used_at: null } ] , schedules: [ { name , is_trigger: true , is_paused: true , ran_at: at } , { name , is_trigger: false , is_paused: false , ran_at: null } ] , pick: { host_access: "chosen" , key_access: "none" , owner_recovery: "on" , is_own: true } , places: [ { account: "q" , instance: { id: "z" , name } , role: "instance-admin" , groups: [ { id: "g" , name } ] , ends: "2030-12-31" , is_over: false , apps: [ { id: "a" , name , may_open: true } ] , use: { used: 9e9 } } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
 					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } , { ...invite , id: "m" , state: "full" , places: 7 , count: 7 } ] },
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },
@@ -403,7 +406,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				Attention.asked = Infinity;
 				const { send } = Transport;
 				Transport.send = async function ( verb , input ) {
-					if ( verb === "members.look" ) return { ...answers[ verb ] , id: input.account };
+					if ( verb === "everyone.look" ) return { ...answers[ verb ] , id: input.account };
 					return answers[ verb ] ?? send.call( this , verb , input );
 				};
 				Letting.invite = async () => ( { link: `https://${name}.example.com/_host/join#invite=${"x".repeat( 400 )}` , expires_at: at } );
@@ -413,12 +416,24 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			const open = () => owner.evaluate( () => Manage.goTo( "/_host/people" ) );
 			await open();
 			await body.getByLabel( "Find somebody" ).waitFor();
-			await body.locator( "details" ).first().evaluate( ( one ) => { one.open = true; } );
+			await body.locator( "details" ).evaluateAll( ( all ) => { for ( const one of all ) one.open = true; } );
 			await check( "people" );
 			await body.locator( "button.shell-row" , { hasText: " b" } ).first().click();
 			await body.getByLabel( "Until" ).waitFor();
 			await body.getByRole( "button" , { name: "Remove from the whole host" } ).click();
 			await check( "person" );
+			await body.getByRole( "button" , { name: "Find out" } ).click();
+			await expect( body ).toContainText( "no device of theirs has its key yet" );
+			await check( "person-why" );
+			await open();
+			await body.getByRole( "button" , { name: "Choose all 1000" } ).click();
+			await body.getByRole( "button" , { name: "Change 1000" } ).click();
+			for ( const what of [ "groups" , "limits" ] ) {
+				await body.getByLabel( "What to change" ).selectOption( what );
+				await body.getByRole( "button" , { name: "See who will change" } ).click();
+				await expect( body ).toContainText( "Will not change: 2" );
+				await check( `people-change-${what}` );
+			}
 			await open();
 			await body.getByRole( "button" , { name: "Invite somebody" } ).click();
 			await body.getByLabel( "Who is it for" ).selectOption( "group" );
@@ -435,7 +450,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 			await body.getByLabel( "Who comes later" ).waitFor();
 			await check( "app-people" );
 			await open();
-			await body.locator( "details" ).first().evaluate( ( one ) => { one.open = true; } );
+			await body.locator( "details" ).evaluateAll( ( all ) => { for ( const one of all ) one.open = true; } );
 			await body.locator( "button.shell-row" , { hasText: "7 of 7" } ).click();
 			await expect( body ).toContainText( "All places are taken" );
 			await check( "invite-full" );

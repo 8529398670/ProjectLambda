@@ -4,6 +4,7 @@ use anyhow::Result;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+use super::adding::without_keys;
 use super::device::Device;
 use super::leaving::{ Gone , any_account , has_place };
 use super::links::{ OpensDocs , bad_link , end_links_with_docs };
@@ -95,6 +96,7 @@ impl People {
 			let Json::Object( mut fields ) = answer else { return Ok( answer ) };
 			fields.insert( "owner_texts".to_owned() , owner::owner_texts( tx )? );
 			fields.insert( "pick".to_owned() , pick.clone() );
+			fields.insert( "without_keys".to_owned() , without_keys( tx , signed_in.person )? );
 			if person.owner {
 				fields.insert( "wraps".to_owned() , owner::read_wraps( tx )? );
 			} else {

@@ -701,6 +701,26 @@ impl People {
 		self.link_for( id )
 	}
 
+	/// Makes many people at once, with an account each and no way to sign in.
+	#[ cfg( test ) ]
+	pub( crate ) fn add_test_people( &self , instance: Uuid , names: &[ String ] ) {
+		let save = |tx: &crate::store::WriteTx| {
+			for name in names {
+				let person = super::Person {
+					name: name.clone() ,
+					setup_done: true ,
+					..super::Person::default()
+				};
+				let id = Uuid::random();
+				let account = Account::new( id , instance , name.clone() , "user".to_owned() );
+				tx.put( crate::store::PEOPLE , id.as_bytes() , &person )?;
+				tx.put( crate::store::ACCOUNTS , Uuid::random().as_bytes() , &account )?;
+			}
+			Ok( () )
+		};
+		self.database.update( save ).unwrap();
+	}
+
 	/// Removes the files of an instance that could not be finished, or that goes for good.
 	pub( super ) fn remove_instance( &self , id: Uuid ) {
 		if let Err( error ) = fs::remove_dir_all( instance_dir( &self.settings.data_dir , id ) ) {

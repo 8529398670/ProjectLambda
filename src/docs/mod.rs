@@ -28,6 +28,7 @@ mod tests;
 mod trash;
 mod undo;
 mod weight;
+mod why;
 mod write;
 
 pub( crate ) use crate::actions::Shared;
@@ -49,6 +50,7 @@ pub( crate ) use sharing::{ is_read_by , is_shared_by , may_add };
 pub use take_in::{ Counts , Fit , Taking };
 pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
+pub( crate ) use why::what_keeps;
 
 use std::path::PathBuf;
 use std::sync::{ Arc , OnceLock };
@@ -436,6 +438,7 @@ impl Docs {
 			( "docs.move" , true , Self::move_to_list ) ,
 			( "groups.delete" , true , Self::delete_group ) ,
 			( "groups.list" , false , Self::list_groups ) ,
+			( "groups.move" , true , Self::move_to_group ) ,
 			( "groups.rename" , true , Self::rename_group ) ,
 			( "lists.due" , false , Self::lists_due ) ,
 			( "lists.read" , false , Self::read_lists ) ,

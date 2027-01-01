@@ -73,7 +73,7 @@ impl OwnLimits {
 	}
 
 	/// Reads those of an input. One that is null or missing comes from further up.
-	fn from_input( input: &Input ) -> Result<Self , Failure> {
+	pub fn from_input( input: &Input ) -> Result<Self , Failure> {
 		let sent = Input::from( input.object( "limits" )?.clone() );
 		let mut found = BTreeMap::new();
 		for Kind { name , least , most , .. } in KINDS {
@@ -205,6 +205,11 @@ impl People {
 			return Ok( None );
 		}
 		Ok( Some( found.limits.over( &self.usual_limits( found.instance ) ) ) )
+	}
+
+	/// Whether something in these limits is more than everybody in an instance has.
+	pub( super ) fn is_above_usual( &self , limits: &OwnLimits , instance: Uuid ) -> bool {
+		limits.above( &self.usual_limits( instance ) ).is_some()
 	}
 
 	/// Those that everybody in an instance has who has no own.

@@ -275,7 +275,7 @@ fn limits_of_one_person_and_of_an_instance() {
 	assert_eq!( ( code( &refused ) , &refused[ "status" ] ) , ( "storage_full" , &json!( 507 ) ) );
 	let change = json!( { "collection": "cards" , "id": "one" , "fields": { "n": 1 } } );
 	good( &kim.page( &host , "docs.set" , &change ) );
-	let look = lee.shell( &host , "members.look" , &json!( { "account": own } ) );
+	let look = lee.shell( &host , "everyone.look" , &json!( { "account": own } ) );
 	let shown = &good( &look )[ "use" ];
 	assert!( shown[ "used" ].as_u64().unwrap() > 900_000 , "{shown}" );
 	assert_eq!( shown[ "limits" ][ "storage" ] , 1_000_000 );
@@ -339,7 +339,7 @@ fn an_admin_helps_somebody_to_sign_in() {
 	assert_eq!( good( &me )[ "helped" ] , json!( [] ) );
 
 	// A device goes, and only that one.
-	let look = lee.shell( &host , "members.look" , &own );
+	let look = lee.shell( &host , "everyone.look" , &own );
 	let devices = good( &look )[ "devices" ].as_array().unwrap();
 	assert_eq!( devices.len() , 2 );
 	let mut end = own.clone();
@@ -372,7 +372,7 @@ fn admins_leave_the_accounts_of_the_owner_alone() {
 		let refused = lee.shell( &host , &format!( "members.{verb}" ) , &own );
 		assert_eq!( code( &refused ) , "role_too_low" , "{verb}" );
 	}
-	let look = lee.shell( &host , "members.look" , &own );
+	let look = lee.shell( &host , "everyone.look" , &own );
 	let shown = good( &look );
 	assert_eq!( ( &shown[ "is_owner" ] , &shown[ "may_change" ] ) , ( &json!( true ) , &json!( false ) ) );
 	// The owner stays the owner with it.

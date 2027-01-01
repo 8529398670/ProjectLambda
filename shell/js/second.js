@@ -227,7 +227,7 @@ const Second = {
 			const lines = [ Text.get( codes ? "person.codes_on" : "person.codes_off" ) , Text.get( "person.passkeys" , { count: passkeys } ) , is_locked && Text.get( "person.locked" ) ];
 			const button = ( text , verb , said ) => Devices.button( text , async () => {
 				await Transport.send( verb , { account: id } );
-				draw( ( await Transport.send( "members.look" , { account: id } ) ).second );
+				draw( ( await Transport.send( "everyone.look" , { account: id } ) ).second );
 				Manage.tell( Text.get( said ) );
 			});
 			place.replaceChildren(

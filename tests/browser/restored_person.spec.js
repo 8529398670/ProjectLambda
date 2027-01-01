@@ -15,10 +15,10 @@ for ( const isLying of [ false , true ] ) test( `a link that brings Blake back${
 			await isOpen( owner );
 			const said = await owner.evaluate( async ( [ alex , blake , isLying ] ) => {
 				const { send } = Transport;
-				const theirs = await send.call( Transport , "members.look" , { account: alex } );
+				const theirs = await send.call( Transport , "everyone.look" , { account: alex } );
 				Transport.send = async function( verb , input , ...rest ) {
 					const answer = await send.call( this , verb , input , ...rest );
-					return verb === "members.look" && isLying ? { ...answer , person: theirs.person } : answer;
+					return verb === "everyone.look" && isLying ? { ...answer , person: theirs.person } : answer;
 				};
 				const parts = ( await Person.show( blake ) ).filter( Boolean );
 				document.body.append( ...parts.slice( 1 ) );

@@ -202,6 +202,8 @@ pub const LAMBDA_TIMES: Bucket = Bucket( "lambda_times" );
 pub const REMOVED: Bucket = Bucket( "removed" );
 /// What the owner changed on the screens of the host, so that it can go back.
 pub const SETTING_CHANGES: Bucket = Bucket( "setting_changes" );
+/// The same for what admins changed of people, for many at once.
+pub const PEOPLE_CHANGES: Bucket = Bucket( "people_changes" );
 /// What time it was when the host looked last.
 pub const CLOCK: Bucket = Bucket( "clock" );
 
@@ -265,7 +267,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 65 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 66 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -304,6 +306,7 @@ pub const HOST_BUCKETS: [ Bucket; 65 + cfg!( feature = "portal" ) as usize ] = [
 	IMAGES ,
 	REMOVED ,
 	SETTING_CHANGES ,
+	PEOPLE_CHANGES ,
 	CLOCK ,
 	BACKUP_KEYS ,
 	BACKUPS ,

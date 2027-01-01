@@ -326,7 +326,7 @@ def ask_portal( path , key="" , post=False ):
 def words_of_portal():
 	"""What is in the program of a packed host about the portal."""
 	program = subprocess.run( [ "docker" , "exec" , "--user" , "0:0" , ONE , "cat" , "/app/host" ] , check=True , capture_output=True ).stdout
-	words = ( b"ProjectPortal" , b"owner-login-link" , b"portal-connect" , b"service_accounts" , b"portal.js" )
+	words = ( b"ProjectPortal" , b"owner-login-link" , b"portal-connect" , b"key_rotation" , b"portal.js" )
 	return [ word.decode() for word in words if word in program ]
 
 

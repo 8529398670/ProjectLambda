@@ -49,7 +49,7 @@ export async function lookAtPeople( client , instance ) {
 	const ask = ( verb ) => client.send( verb , { instance } );
 	const members = ( await ask( "members.list" ) ).items.map( ( { id , name , role , ends , is_over } ) => ( { id , name , role , ends , is_over } ) );
 	const limits = {};
-	for ( const { id } of members ) limits[ id ] = ( await client.send( "members.look" , { account: id } ) ).use.limits;
+	for ( const { id } of members ) limits[ id ] = ( await client.send( "everyone.look" , { account: id } ) ).use.limits;
 	const invites = ( await ask( "invites.list" ) ).items.map( ( { id , state , role , places , count , joined } ) => ( { id , state , role , places , count , joined } ) );
 	// Up to version 109 an app could not be for groups.
 	const apps = ( await ask( "app_rights.list" ) ).items.map( ( { groups = [] , ...app } ) => ( { ...app , ...groups.length > 0 && { groups } } ) );
