@@ -22,7 +22,7 @@ Two people who only need to work on the same doc share it instead (see [Access a
 | Duplicate a person inside one instance | An admin, and the person agrees if their data is included. The owner needs no agreement |
 | Copy one person’s data into another account | An admin inside one instance, or the owner anywhere. The person whose data it is agrees, unless the owner does it |
 | Move a person or a group to another instance | The owner |
-| [Merge](#merging) two groups of one instance | Someone who manages both, or the owner |
+| [Merge](#merging) two groups of one instance | Someone who manages both |
 | Merge anything else | The owner |
 
 - **Why the person has to agree**: no role gives the right to read someone else’s docs, and an admin could otherwise copy them into an account of their own. The owner can already read host-readable docs. Agreeing never opens an end-to-end doc to an admin.
@@ -84,7 +84,7 @@ A merge makes two things of the same kind into one. One of them stays, and the n
 | Two of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts) | Docs, files, groups, shares and settings go to the one that stays. If they are in different instances, everything moves there first |
 | Two people’s sign-ins, for someone who is there twice | One sign-in stays, with its devices, passkeys and recovery key, and gets the places of the other in every instance. Where both have a place, the two accounts become one. The sessions and devices of the other end |
 | Two instances | People, groups, docs, files and apps go over. Collections with the same name become one, with the settings of the one that stays, and each doc keeps its [mode](10-encryption.md#data-keys-and-e2ee). Someone who was in both has one account afterwards |
-| Two groups | Members and docs come together. Groups of two instances are [moved](#moving-a-group) first |
+| Two groups | Members and docs come together. What others shared with the group that went stays with the people who were in it. Groups of two instances are [moved](#moving-a-group) first |
 
 - **A preview first**, as for every move: what goes over, what is left out and why, and who gets to see what they could not see before.
 - **Both people sign it.** Each browser remembers [whose an account is](16-threat-model.md), and refuses another person for it. So the one who gives up an account signs who has it from then on, and browsers go by that and not by what the host says.
@@ -108,7 +108,7 @@ A merge makes two things of the same kind into one. One of them stays, and the n
 
 A doc’s contents stay as they are. Its key is wrapped for one account or list and one collection, and its signature names both and the instance. So in a move, a browser that can open both sides wraps the key again and signs the newest state again, as itself. A merge of two accounts in one instance needs none of that: the browser opens what the other account had with the keys of that one. The history still says who made each change. The browser does so in batches, and goes on where it was after a break.
 
-- **Which browser**: that of the owner for the owner’s own accounts, and for everyone with [owner recovery](10-encryption.md#owner-recovery). For someone without it, that person says yes in a browser of theirs, and for two sign-ins in a browser of each.
+- **Which browser**: that of the owner for the owner’s own accounts, and for everyone with [owner recovery](10-encryption.md#owner-recovery). For someone without it, that person says yes in a browser of theirs, and for two sign-ins in a browser of each. The last step of a merge of two sign-ins is done by the browser of the one who stays, because it makes their new key. Nobody is asked there if both have owner recovery.
 - **For the docs of a group**, that of someone who manages it, or the owner’s as above.
 - **Where one thing went** is a signed text, `merged.into`, with the kind, the old UUID, the new one and the number of the text before. The owner key signs it. For two accounts whose person has no owner recovery, both of them sign it too, and for two groups someone who manages both. Devices follow only such a text, so the host cannot make up a merge to give someone more rights. A move has one too, because a device needs it to check the old copies that came along.
 - **Old public keys stay**, so every device can still check who made an old change.
@@ -118,7 +118,7 @@ A doc’s contents stay as they are. Its key is wrapped for one account or list 
 For as long as [`keeping.removed`](24-config-reference.md#host) says, 30 days by default, the owner can take a merge apart. Whoever merged two groups can do that for those.
 
 - What came from the other side goes back to it, with the members, roles and settings it had, also if it was changed since. What was made after the merge stays where it is.
-- It has a preview like the merge, which lists the docs that others were given access to since. Only docs that were changed after the merge have to be sealed and signed again.
+- It has a preview like the merge, which lists the docs that others were given access to since. Those are only theirs again afterwards. Only docs that were changed after the merge have to be sealed and signed again, and docs that are shared are not.
 - A sign-in that comes back needs a new link, or a restore link for its end-to-end docs, because its devices are gone.
 - Keys and links that stopped do not come back.
 - After that time the merge is final, and what was kept for this is deleted. The keys of the account that went stay, because its docs still open with them.

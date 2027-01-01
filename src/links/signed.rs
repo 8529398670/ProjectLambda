@@ -47,6 +47,17 @@ impl Links {
 				}
 				Ok( ( lists::signed_by( tx , account )? , links ) )
 			})?;
+			// Those that it stands for know people too.
+			let behind = instance.database.view( |tx| lists::with_behind( tx , account ) )?;
+			for one in behind.into_iter().skip( 1 ) {
+				items.push( Json::object( [
+					( "account" , one.into() ) ,
+					( "is_behind" , true.into() ) ,
+					( "lists" , Json::List( Vec::new() ) ) ,
+					( "links" , Json::List( Vec::new() ) ) ,
+					( "known" , Json::List( self.people.known_by( one )? ) ) ,
+				]));
+			}
 			items.push( Json::object( [
 				( "account" , account.into() ) ,
 				( "lists" , Json::List( lists ) ) ,

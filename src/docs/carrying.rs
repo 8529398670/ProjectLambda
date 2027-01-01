@@ -321,11 +321,13 @@ impl Docs {
 		})
 	}
 
-	/// A doc as it is now, for the browser that carries it, and how large its body is.
+	/// A doc as it is now, for the browser that carries it, and how large its body is. It is shown as to
+	/// its owner, or to `viewer`.
 	pub( crate ) fn show_due(
 		&self ,
 		from: &Instance ,
 		( collection , doc ): ( Uuid , Uuid ) ,
+		viewer: Option<Uuid> ,
 		proofs: &mut Proofs ,
 	) -> Result<Option<( Json , usize )>> {
 		from.database.view( |tx| {
@@ -333,7 +335,8 @@ impl Docs {
 			let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { return Ok( None ) };
 			let Some( sealed ) = &meta.sealed else { return Ok( None ) };
 			let body = tx.body( &place )?.context( "a doc has no body" )?;
-			let mut shown = describe( &Sight::new( tx , meta.owner ) , &meta , doc , false )?;
+			let mut shown =
+				describe( &Sight::new( tx , viewer.unwrap_or( meta.owner ) ) , &meta , doc , false )?;
 			shown.insert( "by".to_owned() , meta.by.into() );
 			shown.insert( "deleted".to_owned() , meta.says_deleted().into() );
 			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body , false ) );
@@ -409,14 +412,14 @@ impl Docs {
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,
-		account: Uuid ,
+		accounts: &[ Uuid ] ,
 		goes: &BTreeSet<Uuid> ,
 		left: &mut Left ,
 		shared: &mut BTreeMap<( Uuid , Uuid ) , Shared> ,
 	) -> Result<()> {
 		let mut some = Vec::new();
 		self.each_of( instance , collection , |doc , meta| {
-			if meta.owner != account || meta.is_gone_for_good() {
+			if !accounts.contains( &meta.owner ) || meta.is_gone_for_good() {
 				return;
 			}
 			if let Some( under ) = meta.list {
@@ -442,7 +445,7 @@ impl Docs {
 	}
 
 	/// What a doc is called, if the host can read it or somebody chose its ID.
-	fn name_for_owner(
+	pub( crate ) fn name_for_owner(
 		&self ,
 		instance: &Instance ,
 		collection: &Collection ,
@@ -610,7 +613,7 @@ impl Writer<'_> {
 			( owner( old.owner ) , account( old.by ) , id.clone() , 0 );
 		meta.arriving = route.is_hidden.then_some( route.id );
 		if let Some( ( one , signer ) ) = signed {
-			sign_again( route , ( to , signer ) , one , &body , &mut meta )?;
+			sign_again( ( route.to.id , to , signer ) , one , &body , &mut meta )?;
 		}
 		if old.list.is_some() {
 			let under = route.group.as_ref().map( |group| group.under );
@@ -756,9 +759,8 @@ fn free_id( tx: &Tx , instance: &Instance , ( to , doc ): ( Uuid , Uuid ) , id: 
 }
 
 /// Puts the key and the signature for the new place into a doc, if they are right.
-fn sign_again(
-	route: &Route<'_> ,
-	( to , signer ): ( Uuid , &SignPublicKey ) ,
+pub( super ) fn sign_again(
+	( instance , to , signer ): ( Uuid , Uuid , &SignPublicKey ) ,
 	one: &Resigned ,
 	body: &[ u8 ] ,
 	meta: &mut Meta ,
@@ -773,7 +775,7 @@ fn sign_again(
 		return Err( Failure::changed( Some( meta.revision ) ).into() );
 	}
 	let change = DocChange {
-		instance: route.to.id ,
+		instance ,
 		collection: to ,
 		doc: one.doc ,
 		account: one.account ,

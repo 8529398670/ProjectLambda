@@ -6,6 +6,7 @@ mod along;
 mod check;
 mod feed;
 mod groups;
+mod joined;
 mod save;
 mod sight;
 mod stands;
@@ -23,9 +24,16 @@ pub( crate ) use groups::{
 	group_for , groups_of , groups_with_members , heir_of , is_in_any , is_lost , made_groups ,
 	missing_in , people_on , place , rename_group , size_of , waits_for ,
 };
+pub( crate ) use joined::{
+	Joined , docs_from , docs_under , forget as forget_joined , join , joined , joined_of , note_docs ,
+	part , read_joined ,
+};
 pub( crate ) use save::{ Change , Signer , end_over , forget_account , has_over , mark_due , mark_renewed };
 pub( crate ) use sight::Sight;
-pub( crate ) use stands::{ fronts , merged , show as show_stands , since , with_behind };
+pub( crate ) use stands::{
+	begin as stand_for , clashes , end as stand_apart , fronts , gets_to , merged , show as show_stands ,
+	since , with_behind ,
+};
 pub( crate ) use store::{ SealedSecret , accounts_in , allow_keys , find , read , signed_by };
 
 use serde::{ Deserialize , Serialize };

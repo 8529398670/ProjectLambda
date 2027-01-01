@@ -905,6 +905,7 @@ const Sharing = {
 			// A move can wait for copies.
 			await Copies.keepUp().catch( ( error ) => console.error( error ) );
 			await Carrying.keepUp( page ).catch( ( error ) => console.error( error ) );
+			await Union.keepUp().catch( ( error ) => console.error( error ) );
 			if ( !switches ) return;
 			await Switching.run( page );
 			await Picks.tidy( page );

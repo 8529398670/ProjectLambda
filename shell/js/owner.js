@@ -228,13 +228,13 @@ const Owner = {
 
 	// save sends what `make` gives, unless that is nothing. If another device changed the
 	// list first, it starts over from what is there now.
-	async save( make ) {
+	async save( make , send = ( change ) => Transport.send( "owner.save" , change ) ) {
 		for ( let left = this.TRIES; left > 0; left-- ) {
 			const change = await make();
 			if ( !change ) return Device.remember( this.version );
 			const { next , secret , ...rest } = change;
 			try {
-				await Transport.send( "owner.save" , { list: next.text , signature: next.signature , ...rest } );
+				await send( { list: next.text , signature: next.signature , ...rest } );
 			} catch ( error ) {
 				if ( error.code !== "changed" ) throw error;
 				await this.catchUp();
@@ -283,8 +283,9 @@ const Owner = {
 	// renew takes others off the list: every device without a session, and whoever
 	// `isLeaving` says. They have seen the secret, so everyone who stays gets a new one,
 	// and each account gets new keys. A browser at an app's address had keys too and is on
-	// no list, so the host says if one was removed, or `isDue` does.
-	async renew( isLeaving = () => false , added = [] , isDue = false ) {
+	// no list, so the host says if one was removed, or `isDue` does. Accounts that come from somebody else
+	// have their keys in `taken`, and `into` has the ones that stand for some of them. Then `send` saves it.
+	async renew( isLeaving = () => false , added = [] , isDue = false , { taken , send , instances = [] , into } = {} ) {
 		const before = this.version.list.key_number;
 		const isOwn = await this.own();
 		let [ lists , signed ] = [ null , null ];
@@ -295,23 +296,32 @@ const Owner = {
 			const stays = ( holder ) => isOwn( holder ) || !gone.has( holder.id ) && !isLeaving( holder );
 			const staying = this.version.list.holders.filter( stays );
 			// It was done already, by another device or by a try whose answer got lost.
-			const isOld = isDue && this.version.list.key_number === before;
+			const isOld = isDue && ( Boolean( send ) || this.version.list.key_number === before );
 			if ( staying.length === this.version.list.holders.length && !found.is_due && !isOld ) return null;
 			// What the accounts signed is signed again with the new keys.
 			const keys = await this.believe( () => Keys.make( this.secret , found.accounts , this.version.list.key_number ) );
+			// Some can come back from somebody else, with newer keys.
+			const back = taken ?? await this.believe( () => Union.returned( found ) );
+			if ( !taken ) for ( const one of back ) await Keys.add( keys , one.id , one.number , one.own );
 			signed = await Renewing.before( keys );
 			lists = await Granting.before( keys );
-			return this.believe( () => this.renewFor( staying , added , found ) );
-		});
+			return this.believe( () => this.renewFor( staying , added , { ...found , instances: [ ...found.instances ?? [] , ...instances ] } , back ) );
+		} , send );
 		if ( !lists ) return;
+		if ( taken ) {
+			const keys = new Map();
+			for ( const one of taken ) await Keys.add( keys , one.id , one.number , one.own );
+			signed = Renewing.join( signed , await Renewing.before( keys , true ) , into );
+		}
 		await Granting.renewed( lists , this.version.list.key_number );
 		await Renewing.renewed( signed );
 	},
 
-	async renewFor( staying , added , found ) {
+	async renewFor( staying , added , found , taken = [] ) {
 		const [ old , secret ] = [ this.secret , Crypt.random( 32 ) ];
 		const list = this.after( [ ...staying , ...added.map( ( holder ) => this.line( holder ) ) ] );
-		list.key_number++;
+		// Each key has a number of its own, whoever has the account.
+		list.key_number = Math.max( list.key_number , ...taken.map( ( { number } ) => number ) ) + 1;
 		list.sign = Crypt.base64( ( await this.signer( secret ) ).publicKey );
 		const owner = list.person ? await this.newestOwner( found , list ) : null;
 		// The old key says which one comes after it.
@@ -320,16 +330,15 @@ const Owner = {
 		const holders = everyone.map( ( holder ) => this.record( holder , next.version , secret ) );
 
 		const accounts = [];
-		const newest = new Map();
 		for ( const { id , number , key } of found.accounts ) {
 			const own = Crypt.open( Crypt.subkey( old , "owner.accounts" ) , "account.key" , [ id , number ] , Crypt.fromBase64( key ) );
 			accounts.push( { id , number , key: this.sealAccount( id , number , own , secret ) } );
 			Crypt.wipe( own );
-			newest.set( id , Math.max( number , newest.get( id ) ?? 0 ) );
 		}
-		for ( const [ id , number ] of newest ) accounts.push( await this.account( id , number + 1 , secret ) );
+		for ( const { id , number , own } of taken ) accounts.push( { id , number , key: this.sealAccount( id , number , own , secret ) } );
+		for ( const id of new Set( accounts.map( ( one ) => one.id ) ) ) accounts.push( await this.account( id , list.key_number , secret ) );
 		if ( !list.person ) return { next , secret , holders , accounts , ...await OwnerKey.anew( found , this.version , old , secret ) };
-		const public_text = await PersonKey.after( this.version.list , found.public_texts , old , secret );
+		const public_text = await PersonKey.after( this.version.list , found.public_texts , old , secret , list.key_number );
 		return { next , secret , holders , accounts , public_text , ...owner && await OwnerKey.wants( found , owner ) && { wrap: OwnerKey.wrap( owner , list.person , list.key_number , secret ) } };
 	},
 

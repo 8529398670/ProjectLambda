@@ -341,6 +341,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 		) ,
 		( "groups.rename" , json!( { "id": doc , "name": "Mine" } ) ) ,
 		( "groups.delete" , json!( { "id": doc } ) ) ,
+		( "groups.join" , json!( { "id": doc , "into": doc } ) ) ,
+		( "groups.joined" , json!( {} ) ) ,
+		( "groups.join_due" , json!( { "id": doc } ) ) ,
+		( "groups.part" , json!( { "id": doc } ) ) ,
+		( "groups.parted" , json!( { "id": doc } ) ) ,
 		(
 			"groups.move" ,
 			json!( {

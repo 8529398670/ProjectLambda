@@ -103,6 +103,24 @@ pub( crate ) struct Carry {
 	/// The offer with which whoever moves gets a copy of docs that stay. It has to be taken first.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub copies: Option<Uuid> ,
+	/// The accounts for which those that go stand, each with the one that has its docs afterwards.
+	#[ serde( default , skip_serializing_if = "BTreeMap::is_empty" ) ]
+	pub behind: BTreeMap<Uuid , Uuid> ,
+}
+
+/// The accounts that were merged into some that go, each with where that one goes.
+pub( super ) fn all_behind(
+	from: &Instance ,
+	accounts: &BTreeMap<Uuid , Uuid> ,
+) -> Result<BTreeMap<Uuid , Uuid>> {
+	from.database.view( |tx| {
+		let mut found = BTreeMap::new();
+		for ( old , new ) in accounts {
+			let behind = lists::with_behind( tx , *old )?.into_iter().skip( 1 );
+			found.extend( behind.map( |id| ( id , *new ) ) );
+		}
+		Ok( found )
+	})
 }
 
 impl Carry {
@@ -157,6 +175,8 @@ pub( crate ) struct Preview {
 	pub shared: Vec<SharedUnder> ,
 	pub goes: BTreeSet<Uuid> ,
 	pub copies: BTreeSet<Uuid> ,
+	/// The texts about where the account was until now.
+	pub went: Json ,
 	pub hash: String ,
 }
 
@@ -167,6 +187,8 @@ pub struct Carrying {
 	pub( super ) apps: Arc<Apps> ,
 	pub( super ) data_dir: PathBuf ,
 	space: Space ,
+	/// For how long a merge can be taken apart.
+	pub( super ) removed: Duration ,
 	/// The moves that a thread works on.
 	busy: Mutex<HashSet<Uuid>> ,
 	#[ cfg( test ) ]
@@ -182,8 +204,15 @@ fn all( tx: &Tx ) -> Result<Vec<( Uuid , Carry )>> {
 	Ok( found )
 }
 
+/// Whether one of these accounts is on its way to another place, or gets what is.
+pub( super ) fn is_any_moving( tx: &Tx , accounts: &[ Uuid ] ) -> Result<bool> {
+	let is_one =
+		|carry: &Carry| accounts.contains( &carry.account ) || accounts.contains( &carry.into );
+	Ok( all( tx )?.iter().any( |( _ , carry )| is_one( carry ) ) )
+}
+
 /// Saves where something went. The text has to come right after the newest one.
-fn save_went( tx: &WriteTx , went: &Went ) -> Result<()> {
+pub( super ) fn save_went( tx: &WriteTx , went: &Went ) -> Result<()> {
 	let text = check_follows( tx , went )?;
 	tx.put( WENT , &place_of( text.from , text.number ) , went )
 }
@@ -200,6 +229,7 @@ impl Carrying {
 		apps: Arc<Apps> ,
 		data_dir: PathBuf ,
 		space: Space ,
+		removed: Duration ,
 	) -> Result<Arc<Self>> {
 		let carrying = Arc::new( Self {
 			people ,
@@ -207,6 +237,7 @@ impl Carrying {
 			apps ,
 			data_dir ,
 			space ,
+			removed ,
 			busy: Mutex::default() ,
 			#[ cfg( test ) ]
 			stops_at: Mutex::default() ,
@@ -219,6 +250,7 @@ impl Carrying {
 				}
 			}
 		}
+		carrying.tidy_merges( Timestamp::now() )?;
 		carrying.go_on()?;
 		Ok( carrying )
 	}
@@ -234,6 +266,11 @@ impl Carrying {
 			Some( group ) => ( group.members.clone() , BTreeSet::new() , itself ) ,
 			None => ( BTreeMap::from( [ ( carry.account , carry.into ) ] ) , itself , carry.goes.clone() ) ,
 		};
+		let ( mut accounts , mut owners ) = ( accounts , owners );
+		if carry.group.is_none() {
+			owners.extend( carry.behind.keys() );
+		}
+		accounts.extend( &carry.behind );
 		Ok( Route {
 			id ,
 			from ,
@@ -326,19 +363,13 @@ impl Carrying {
 		let ( from , to ) = ( find( mover.from )? , find( mover.to )? );
 		let ( goes , copies ) = Self::read_picks( input )?;
 		let ( mut docs , mut missing , mut shared ) = ( BTreeMap::new() , Vec::new() , BTreeMap::new() );
+		let own = from.database.view( |tx| lists::with_behind( tx , mover.account ) )?;
 		for collection in from.collections.all() {
 			if collection.keep.is_throwaway {
 				continue;
 			}
 			let mut left = DocsLeft::default();
-			self.docs.count_own(
-				&from ,
-				&collection ,
-				mover.account ,
-				&goes ,
-				&mut left ,
-				&mut shared ,
-			)?;
+			self.docs.count_own( &from , &collection , &own , &goes , &mut left , &mut shared )?;
 			if left == DocsLeft::default() {
 				continue;
 			}
@@ -371,7 +402,9 @@ impl Carrying {
 			mover.role ,
 			!shared.is_empty() ,
 		);
+		let went = self.people.database().view( |tx| super::merge::texts_of( tx , mover.account ) )?;
 		Ok( Preview {
+			went ,
 			mover ,
 			into ,
 			docs ,
@@ -477,6 +510,7 @@ impl Carrying {
 		}
 		let went = self.read_went( input , Kind::Account , mover.account , into )?;
 		let collections = Self::collections_for( &from , &to , docs )?;
+		let behind = all_behind( &from , &BTreeMap::from( [ ( mover.account , into ) ] ) )?;
 		let id = Uuid::random();
 		let by = call.signed_in()?.person;
 		let offer = ( !copies.is_empty() ).then( Uuid::random );
@@ -519,6 +553,7 @@ impl Carrying {
 					group: None ,
 					goes: goes.clone() ,
 					copies: offer ,
+					behind: behind.clone() ,
 				} ,
 			)
 		})?;
@@ -571,6 +606,7 @@ impl Carrying {
 				return Err( Failure::is_moving().into() );
 			}
 			let members = self.people.put_in_place( tx , call , &to , &preview.members )?;
+			let behind = all_behind( &from , &members )?;
 			tx.put(
 				CARRIES ,
 				id.as_bytes() ,
@@ -591,6 +627,7 @@ impl Carrying {
 					group: Some( Group { members , ready: None } ) ,
 					goes: BTreeSet::new() ,
 					copies: None ,
+					behind ,
 				} ,
 			)
 		})?;
@@ -600,7 +637,13 @@ impl Carrying {
 	}
 
 	/// Reads and checks the signed texts that a browser sends along, about what goes.
-	fn read_went( &self , input: &Input , kind: Kind , from: Uuid , to: Uuid ) -> Result<Vec<Went>> {
+	pub( super ) fn read_went(
+		&self ,
+		input: &Input ,
+		kind: Kind ,
+		from: Uuid ,
+		to: Uuid ,
+	) -> Result<Vec<Went>> {
 		let Some( sent ) = input.optional_list( "went" )? else { return Ok( Vec::new() ) };
 		let mut all = Vec::new();
 		for one in sent {
@@ -805,7 +848,8 @@ impl Carrying {
 		doc: ( Uuid , Uuid ) ,
 		proofs: &mut Proofs ,
 	) -> Result<Option<( Json , usize )>> {
-		self.docs.show_due( &self.both( carry )?.0 , doc , proofs )
+		let viewer = carry.group.is_none().then_some( carry.account );
+		self.docs.show_due( &self.both( carry )?.0 , doc , viewer , proofs )
 	}
 
 	pub( crate ) fn show_proofs(
@@ -1015,7 +1059,9 @@ impl Carrying {
 			self.people.end_account( carry.account )?;
 			self.reach( id , State::Clearing )?;
 			self.docs.clear( &route )?;
-			self.docs.pass_on_shared( &from , carry.account )?;
+			for account in std::iter::once( &carry.account ).chain( carry.behind.keys() ) {
+				self.docs.pass_on_shared( &from , *account )?;
+			}
 		}
 		route.let_go()?;
 		self.people.database().update( |tx| tx.delete( CARRIES , id.as_bytes() ) )?;
@@ -1090,7 +1136,7 @@ impl Carrying {
 }
 
 /// Checks the signatures of a text before anything begins: the owner's, and that of each account.
-fn check_went( tx: &Tx , went: &Went ) -> Result<()> {
+pub( super ) fn check_went( tx: &Tx , went: &Went ) -> Result<()> {
 	let statement = Statement::merged_into( &went.text );
 	if went.signatures.is_empty() {
 		return Err( Failure::bad_signature().into() );

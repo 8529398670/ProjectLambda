@@ -227,6 +227,7 @@ const Shell = {
 		if ( !Owner.isOpen ) return;
 		Letting.show().catch( ( error ) => console.error( error ) );
 		Carrying.keepUp().catch( ( error ) => console.error( error ) );
+		Union.keepUp().catch( ( error ) => console.error( error ) );
 	},
 
 	// findMain finds out whose address this is. A browser that is signed in knows it.

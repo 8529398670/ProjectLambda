@@ -365,16 +365,10 @@ impl Docs {
 
 	/// The accounts of an instance, with the numbers of their newest keys.
 	fn known_in( &self , instance: &Instance ) -> Result<HashMap<Uuid , Option<u64>>> {
-		let all = self.people.others_in( instance.id , false )?;
-		let mut known: HashMap<_ , _> =
-			all.into_iter().map( |one| ( one.id , one.key_number ) ).collect();
 		// Lists go on naming an account that was merged, and the one that stands for it opens them with
-		// its keys.
-		for account in instance.database.view( lists::merged )?.into_keys() {
-			let keys = self.people.account_keys( account )?;
-			known.insert( account , keys.map( |keys| keys.number ) );
-		}
-		Ok( known )
+		// its keys. So that one is not gone here.
+		let all = self.people.others_in( instance.id , true )?.into_iter();
+		Ok( all.filter( |one| !one.is_gone ).map( |one| ( one.id , one.key_number ) ).collect() )
 	}
 
 	/// Whoever signs a list, with what they are in the instance.
@@ -554,7 +548,9 @@ impl Docs {
 			return Err( Failure::role_too_low().into() );
 		}
 		instance.database.view( |tx| {
-			let items = lists::groups_of( &Sight::new( tx , reach.account ) , all )?;
+			let mut items = lists::groups_of( &Sight::new( tx , reach.account ) , all )?;
+			let joined = lists::joined( tx )?;
+			items.retain( |one| group_id( one ).is_none_or( |id| !joined.contains_key( &id ) ) );
 			Ok( Json::object( [ ( "items" , Json::List( items ) ) ] ) )
 		})
 	}
@@ -613,10 +609,14 @@ impl Docs {
 				found.push( ( one.name.to_lowercase() , shown ) );
 			}
 		}
-		let groups = instance
-			.database
-			.view( |tx| lists::groups_of( &Sight::new( tx , reach.account ) , false ) )?;
+		let ( groups , joined ) = instance.database.view( |tx| {
+			Ok( ( lists::groups_of( &Sight::new( tx , reach.account ) , false )? , lists::joined( tx )? ) )
+		})?;
 		for group in groups {
+			// One that is a part of another one still has a name, but nobody finds it by that.
+			if ids.is_none() && group_id( &group ).is_some_and( |id| joined.contains_key( &id ) ) {
+				continue;
+			}
 			let Json::Object( group ) = group else { continue };
 			let text = |name: &str| match group.get( name ) {
 				Some( Json::Text( text ) ) => text.clone() ,
@@ -641,7 +641,13 @@ impl Docs {
 	}
 }
 
-fn read_id( input: &Input , name: &str ) -> Result<Uuid , Failure> {
+fn group_id( group: &Json ) -> Option<Uuid> {
+	let Json::Object( group ) = group else { return None };
+	let Some( Json::Text( id ) ) = group.get( "id" ) else { return None };
+	id.parse().ok()
+}
+
+pub( super ) fn read_id( input: &Input , name: &str ) -> Result<Uuid , Failure> {
 	let wrong = |_| Failure::bad_input( name , &format!( "{name} must be a UUID in lowercase." ) );
 	input.text( name )?.parse().map_err( wrong )
 }

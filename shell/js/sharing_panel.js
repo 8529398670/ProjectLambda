@@ -223,6 +223,7 @@ const SharingPanel = {
 		const name = Build.input( group.name );
 		name.maxLength = 100;
 		const there = new Set( members.map( ( { account } ) => account ) );
+		const joined = isMine ? await GroupMerge.joined( page , id ) : [];
 		return [
 			group.name,
 			this.members( members , null , save ),
@@ -231,6 +232,8 @@ const SharingPanel = {
 			keys.isShut && Build.line( Text.get( "sharing.no_keys" ) , "mt-3" ),
 			save && this.adding( save , { withGroups: false , there } ),
 			links.length > 0 && this.links( page , links ),
+			...joined.length > 0 ? GroupMerge.rows( page , joined ) : [],
+			isMine && joined.length === 0 && items.some( ( one ) => one.id !== id && one.manages && !one.is_everyone ) && Build.more( Text.get( "group_merge.heading" ) , ...GroupMerge.field( page , group , items ) ),
 			isMine && Build.more( Text.get( "sharing.settings" ) , Build.field( Text.get( "sharing.name" ) , name ) , Build.buttons(
 				this.button( Text.get( keys.isShut ? "sharing.allow_keys" : "sharing.refuse_keys" ) , () => Sharing.allowKeys( page , id , keys.isShut ) ),
 				this.button( Text.get( "editor.save" ) , () => Sharing.renameGroup( page , { id , name: name.value } , true ) ),

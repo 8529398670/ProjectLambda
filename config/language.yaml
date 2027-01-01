@@ -754,6 +754,92 @@ person:
   removed: They are removed.
   removed_left: "They are removed. {count} docs wait for you to say who gets them."
 
+merge:
+  heading: Make it one with another account of yours
+  help: "{name} goes, and the account that you pick has everything of both. First you see what will happen."
+  look: See what will happen
+  into: The account that stays
+  title: "Make {name} and {into} one"
+  docs: "{into} has the {count} docs of {name} from then on, with files, old copies, the trash and what is shared."
+  same: Others keep what they have, and nobody gets more than before.
+  stops: "API keys, connectors, view links and send links of {name} stop."
+  back: You can take it apart again for as long as removed things are kept.
+  role: The role of both
+  rights: "What counts in the {count} lists and groups where both can do something different"
+  first_move: "{name} first moves to {instance}, where {into} is. Once it is there, open its page and merge it into {into}."
+  less: What both of them can
+  more: What either of them can
+  start: Make them one
+  done: "{name} and {into} are one account now."
+  merges: Accounts that were made one
+  one: "{name} into {into}"
+  until: "Can be taken apart until {day}"
+  apart: Take apart
+  apart_title: "Take {name} out of {into} again"
+  goes_back: "{name} comes back with {count} docs, also those that were changed since, and with the role and groups from before."
+  stays: "What was made since stays with {into}."
+  stopped: "Keys and links that stopped do not come back, and schedules are paused."
+  shared: "Others were given these docs since. They lose them, as only {name} has them again:"
+  rest: "{count} docs cannot be given back, because this browser cannot open them. They stay where they are if you go on."
+  is_apart: "{name} and {into} are two accounts again."
+
+group_merge:
+  heading: Merge with another group
+  into: The group that stays
+  help: "{name} becomes a part of the group that you pick. First you see what will happen."
+  look: See what will happen
+  title: "Merge {name} into {into}"
+  docs: "{into} gets the {count} docs of {name}."
+  come: "These people come into {into} with it: {names}."
+  see: "These people can open the docs of {name} from then on: {names}."
+  shared: "{name} can use {count} docs of others. Only its own people still can afterwards."
+  back: You can take them apart again at any time.
+  rights: "In both groups with different rights: {names}"
+  start: Merge them
+  not_both: Only somebody who manages both groups can do that.
+  joined: Groups that became a part of this one
+  left: "{count} docs not moved yet"
+  rest: Move the rest
+  parting: Not fully apart yet
+  some_left: "{count} docs could not be moved. Open the group again to go on with them."
+  apart: Take apart
+  apart_question: "{name} gets its docs back, also what was changed since. Whoever only came with it is no longer in this group."
+
+union:
+  heading: Make them one with somebody else
+  help: "For somebody who is here twice. {name} goes, and the person that you pick has everything of both. First you see what will happen."
+  into: The person who stays
+  takes: "{into} has everything of {name} from then on, with files, old copies, the trash and what is shared. Others keep what they have."
+  alone: "{into} comes to these instances, with the role and the limits of {name}: {instances}."
+  both: "Both are in {instance}. {into} has the {count} docs of {name} there, and nobody gets more than before."
+  sign_in: "{name} can no longer sign in. {into} signs in as before."
+  stricter: "Where Security keeps more from the host or from you for one of them, that counts for both."
+  asks: "You cannot bring back the docs of both, so each of them has to say yes in their own browser."
+  silent: "Your browser gives the keys of {name}. It is done once {into} opens the host the next time, and nobody is asked."
+  role: "The role of both in {instance}"
+  asked: "{name} is asked now, and then {into}."
+  started: "It is on its way. It is done once {into} opens the host."
+  unchecked: "Nobody has checked yet that {name} joined with their own keys. Go on anyway?"
+  ask_heading: Make two people one
+  ask_from: "The owner wants to make {name} and {into} one, because both are you. {into} then has everything of {name}, and you sign in as {into} from then on. Say no if {into} is somebody else."
+  ask_into: "The owner wants to make {name} and {into} one, because both are you. You then have everything of {name}. Say no if {name} is somebody else."
+  ask_way_back: "To come back later you need a passkey or the recovery key of this sign-in."
+  ask_yes: Make them one
+  unions: People who are made one
+  your_browser: your browser
+  is_asked: "Waits for {name}"
+  is_given: "Waits until {into} opens the host"
+  is_begun: Nearly done
+  is_parting: "Is taken apart once {into} opens the host"
+  is_returned: "Two people again. {name} has to sign in."
+  stop: Stop it
+  stopped: Nothing was changed.
+  goes_back: "{name} comes back with everything that was theirs, also what was changed since, and with the roles and groups from before."
+  back_link: "{name} needs a new link from you, on their page under Cannot get in."
+  back_own: "{name} needs a new link from you, and a passkey or the recovery key that they had."
+  parts: "It is done once {into} opens the host the next time."
+  parting: "{name} is two people again once {into} opens the host."
+
 carry:
   heading: Move to another instance
   help: Their docs go along, with files, old copies and the trash. First you see what will happen.
@@ -1476,6 +1562,12 @@ told:
   copy_asked: "{name} asks to copy docs of yours for somebody else. Look at it and say yes or no."
   copy_offered: "{name} sent you a copy of docs. Look at it and take it, or say no."
   copy_refused: "{name} did not take the copy of your docs."
+  merge_apart: "{name} is a person of their own again and needs a link to sign in."
+  merge_asked: "You and {name} are to become one. Open the host and say yes or no."
+  merge_done: "{name} is one with the other person now."
+  merge_given: "Everything of {name} comes to you. Open the host to take it."
+  merge_parting: "{name} is to be a person of their own again. Open the host, and it is done."
+  merge_refused: "{name} said no to becoming one with somebody."
   ends: "Your time in {instance} ends on {day}. An admin can change that."
   group: "{name} added you to a group."
   invite_over: "The invite {name} for {instance} is over, and somebody did not use it."
@@ -1540,6 +1632,14 @@ activity:
   did_copies_agree: Agreed to a copy of their docs
   did_copies_refuse: Ended an offer of a copy
   did_copies_switch: Switched copies to other instances on or off for somebody
+  did_merges_apart: Took two accounts apart again
+  did_merges_start: Made one account of two
+  did_unions_start: Began to make one person of two
+  did_unions_give: Gave their keys so that two people become one
+  did_unions_refuse: Stopped two people from becoming one
+  did_unions_take: Made one person of two
+  did_unions_part: Began to take two people apart again
+  did_unions_return: Took two people apart again
   did_everyone_do: Changed several people at once
   did_everyone_rename: Gave somebody another name
   did_everyone_undo: Took back a change of people, or made it again

@@ -50,6 +50,8 @@ async function before() {
 		execFileSync( "cargo" , [ "build" , "--quiet" , "--locked" , "--bin" , "host" ] , { cwd: making , env: { ...process.env , ...quick } , stdio: "inherit" } );
 		await mkdir( path.join( making , "target/debug" ) , { recursive: true } );
 		execFileSync( "cp" , [ path.join( place , "build/debug/host" ) , path.join( making , "target/debug/host" ) ] );
+		// macOS looks at a new program when it starts for the first time, which can take longer than a test waits.
+		execFileSync( path.join( making , "target/debug/host" ) , [ "--help" ] , { stdio: "ignore" } );
 		await rename( making , tree );
 	}
 	return tree;

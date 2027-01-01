@@ -221,10 +221,10 @@ impl Statement {
 		Self::of( "merged.into" , &[ text.as_bytes() ] )
 	}
 
-	/// That somebody says yes to a merge, with the hash of the preview that they saw.
+	/// That an account goes along with a merge, with the hash of its keys as they were sealed for it.
 	#[ must_use ]
-	pub fn merge_yes( merge: Uuid , preview: &[ u8; 32 ] ) -> Self {
-		Self::of( "merge.yes" , &[ merge.as_bytes() , preview ] )
+	pub fn merge_yes( merge: Uuid , keys: &[ u8; 32 ] ) -> Self {
+		Self::of( "merge.yes" , &[ merge.as_bytes() , keys ] )
 	}
 
 	/// One sealed part of a copy that an account offers to another one, by its number.

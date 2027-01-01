@@ -17,6 +17,7 @@ use super::{ Account , Instance , People , SignedText , read_person };
 use crate::carry;
 use crate::carry::went::{ Kind , Ways };
 use crate::encryption::{ SignPublicKey , Uuid };
+use crate::json::Json;
 use crate::owner::{ self , AccountKeys };
 use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , GONE_ACCOUNTS , PEOPLE , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input };
@@ -98,14 +99,17 @@ impl NewAccount {
 }
 
 impl People {
-	/// Reads who is to go where. Only the owner moves somebody, and never themselves.
+	/// Reads who is to go where. Only the owner moves somebody. An account of their own always gets a
+	/// new one there, because they can have several in one instance.
 	pub( crate ) fn read_mover( &self , tx: &Tx , call: &Call , input: &Input ) -> Result<Mover> {
 		let from = call.signed_in()?;
 		still_signed_in( tx , from.session )?;
 		if !read_person( tx , from.person )?.owner {
 			return Err( super::holders::not_the_owner().into() );
 		}
-		let found = self.member_to_change( tx , from.person , input )?;
+		let found = self.member_to_see( tx , from.person , input )?;
+		let is_own = found.account.person == from.person;
+		let found = if is_own { found } else { self.member_to_change( tx , from.person , input )? };
 		let person = read_person( tx , found.account.person )?;
 		if person.service {
 			let problem = "A service account stays where it is.";
@@ -118,7 +122,7 @@ impl People {
 			return Err( Failure::not_possible( "This person is there already." ).into() );
 		}
 		let there = accounts_of( tx , found.account.person )?;
-		let there = there.into_iter().find( |( _ , one )| one.instance == to );
+		let there = there.into_iter().find( |( _ , one )| !is_own && one.instance == to );
 		let role = read_role( input.optional_text( "role" )? )?.to_string();
 		Ok( Mover {
 			account: found.id ,
@@ -251,6 +255,20 @@ impl People {
 		public.map( |public| Ok( AccountKeys::read( &public.text )?.sign ) ).transpose()
 	}
 
+	/// The same as a browser checks it, with what whoever had the account signed.
+	pub( crate ) fn public_of( tx: &Tx , account: Uuid , number: u64 ) -> Result<Json> {
+		let public: Option<SignedText> =
+			tx.get( ACCOUNT_PUBLIC , &owner::place_of( account , number ) )?;
+		Ok( public.map( show_public ).into() )
+	}
+
+	/// The newest one of an account.
+	pub( crate ) fn newest_public_of( tx: &Tx , account: Uuid ) -> Result<Json> {
+		let found =
+			tx.list_back::<SignedText>( ACCOUNT_PUBLIC , account.as_bytes() , None , 1 )?.pop();
+		Ok( found.map( |( _ , public )| show_public( public ) ).into() )
+	}
+
 	/// Takes the old account away and makes the new one, as a part of one write.
 	pub( crate ) fn switch_account(
 		&self ,
@@ -360,4 +378,8 @@ impl People {
 	pub( crate ) fn end_account( &self , old: Uuid ) -> Result<()> {
 		self.end_those( &|_ , account , _ , _| account == old )
 	}
+}
+
+fn show_public( public: SignedText ) -> Json {
+	Json::object( [ ( "text" , public.text.into() ) , ( "signature" , public.signature.into() ) ] )
 }

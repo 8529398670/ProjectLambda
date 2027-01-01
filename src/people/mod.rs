@@ -20,6 +20,7 @@ mod looks;
 mod maintenance;
 mod many;
 mod members;
+mod merging;
 mod notes;
 mod passes;
 mod passkeys;
@@ -66,6 +67,7 @@ pub use instances::Instance;
 pub( crate ) use instances::{ instance_ids , instances_there };
 pub( crate ) use invites::end_invites;
 pub use links::Link;
+pub( crate ) use merging::{ Human , Kept , Two };
 use passes::Passes;
 pub use secrets::Secrets;
 

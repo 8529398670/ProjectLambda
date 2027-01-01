@@ -51,9 +51,10 @@ use crate::people::{ self , Instance , People };
 use crate::sites;
 use crate::store::{
 	ACCOUNT_KEYS , ACCOUNT_PUBLIC , ACCOUNTS , API_KEYS , APP_RIGHTS , BACKUP_FILES , BACKUPS , Bucket ,
-	Database , GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , OWNER_LISTS ,
+	Database , GONE_ACCOUNTS , GONE_EARLY , HOLDERS , HOST_FILE , KNOWN_PEOPLE , MERGES , OWNER_LISTS ,
 	OWNER_RECOVERY , PASSKEYS , PASSWORDS , PERSON_HOLDERS , PERSON_KEYS , PERSON_LISTS , PERSON_PUBLIC ,
-	PERSON_RECOVERY , PICKS , SECONDS , SET_ASIDE , Tx , VOUCHERS , WENT , WriteTx , private_folder ,
+	PERSON_RECOVERY , PICKS , SECONDS , SET_ASIDE , Tx , UNIONS , VOUCHERS , WENT , WriteTx ,
+	private_folder ,
 };
 
 /// How long the host remembers what it found to send.
@@ -92,7 +93,7 @@ pub( crate ) const LOCAL: &str = "backups";
 pub( crate ) const REPLACED: &str = "replaced";
 
 /// The records that say which devices may open what.
-pub( crate ) const ACCESS: [ Bucket; 22 ] = [
+pub( crate ) const ACCESS: [ Bucket; 24 ] = [
 	API_KEYS ,
 	GONE_ACCOUNTS ,
 	APP_RIGHTS ,
@@ -104,6 +105,8 @@ pub( crate ) const ACCESS: [ Bucket; 22 ] = [
 	SET_ASIDE ,
 	OWNER_RECOVERY ,
 	WENT ,
+	MERGES ,
+	UNIONS ,
 	PICKS ,
 	PERSON_LISTS ,
 	PERSON_HOLDERS ,

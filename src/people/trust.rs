@@ -66,13 +66,15 @@ impl People {
 			let caller = call.reach()?.account;
 			let caller = tx.get::<Account>( ACCOUNTS , caller.as_bytes() )?;
 			let caller = caller.map( |own| read_person( tx , own.person ) ).transpose()?;
+			// The owner can merge people of any two instances, and has to know who they are.
+			let sees_all = caller.as_ref().is_some_and( |own| own.owner );
 			let mirrors = caller.is_some_and( |own| own.owner || own.mirrors );
 			let mut items = Vec::new();
 			for id in accounts {
 				let Some( account ) = any_account( tx , id )? else { continue };
 				let person = read_person( tx , account.person )?;
 				let is_far = !is_near( account.person )? && !elsewhere.contains( &id );
-				if is_far && !( mirrors && person.mirrors ) {
+				if is_far && !sees_all && !( mirrors && person.mirrors ) {
 					continue;
 				}
 				let keys =
@@ -92,7 +94,7 @@ impl People {
 				)? {
 					let by = Uuid::from_slice( &place[ 16.. ] )?;
 					let Some( from ) = any_account( tx , by )? else { continue };
-					if is_near( from.person )? {
+					if sees_all || is_near( from.person )? {
 						known.push( Json::object( [
 							( "account" , by.into() ) ,
 							( "number" , one.number.into() ) ,

@@ -182,8 +182,8 @@ const Carrying = {
 	},
 
 	// start moves somebody to another instance, as the owner. `preview` is what they saw of it.
-	async start( { account , to , role , picks = [] } , { into , preview } ) {
-		return Transport.send( "carry.start" , { account , to , role , picks , into , preview , went: await this.wentTo( "account" , account , into ) } );
+	async start( { account , to , role , picks = [] } , { into , preview , went = [] } ) {
+		return Transport.send( "carry.start" , { account , to , role , picks , into , preview , went: await this.wentTo( "account" , account , into , went ) } );
 	},
 
 	// startGroup does the same for a group. Whoever moves with it goes after it, each with a role there.
@@ -196,9 +196,13 @@ const Carrying = {
 		return id;
 	},
 
-	// wentTo is the signed text that something goes somewhere.
-	async wentTo( kind , from , to ) {
-		const text = JSON.stringify( { kind , from , to , number: 1 , previous: null } );
+	// wentTo is the signed text that something goes somewhere. An account that was merged and came back
+	// has earlier ones.
+	async wentTo( kind , from , to , before = [] ) {
+		const chain = Went.read( before , kind ).get( from ) ?? [];
+		if ( await Went.isOlder( from , chain ) ) throw new CannotOpen();
+		const last = chain.at( -1 );
+		const text = JSON.stringify( { kind , from , to , number: ( last?.number ?? 0 ) + 1 , previous: last?.hash ?? null } );
 		const { key } = await Owner.signer( Owner.secret );
 		const signature = Crypt.base64( await Crypt.sign( key , "merged.into" , [ text ] ) );
 		return [ { text , signatures: [ { key_number: Owner.version.list.key_number , signature } ] } ];

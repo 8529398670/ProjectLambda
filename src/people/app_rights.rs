@@ -113,6 +113,13 @@ fn place_of( app: Uuid , instance: Uuid ) -> Vec<u8> {
 	[ app.as_bytes() , instance.as_bytes() ].concat()
 }
 
+/// The apps that say something of an instance.
+pub( super ) fn apps_with( tx: &Tx , instance: Uuid ) -> Result<Vec<Uuid>> {
+	let all = tx.places( APP_RIGHTS , &[] , None , usize::MAX )?;
+	let here = all.iter().filter( |place| place[ 16.. ] == instance.as_bytes()[ .. ] );
+	here.map( |place| Ok( Uuid::from_slice( &place[ ..16 ] )? ) ).collect()
+}
+
 fn rights_of( tx: &Tx , app: Uuid , instance: Uuid ) -> Result<Rights> {
 	Ok( tx.get( APP_RIGHTS , &place_of( app , instance ) )?.unwrap_or_default() )
 }

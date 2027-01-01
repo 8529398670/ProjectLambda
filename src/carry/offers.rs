@@ -714,6 +714,9 @@ impl Carrying {
 				if let Err( error ) = log::caught( || carrying.sweep_offers( Timestamp::now() ) ) {
 					log!( "[error] offers of copies: {error:#}" );
 				}
+				if let Err( error ) = log::caught( || carrying.tidy_merges( Timestamp::now() ) ) {
+					log!( "[error] merges: {error:#}" );
+				}
 				drop( carrying );
 				std::thread::sleep( std::time::Duration::from_hours( 1 ) );
 			}

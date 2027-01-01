@@ -352,6 +352,38 @@ pub( crate ) fn has_keys( tx: &Tx , whose: Whose , account: Uuid ) -> Result<boo
 	Ok( !tx.places( whose.keys() , &whose.place( account.as_bytes() ) , None , 1 )?.is_empty() )
 }
 
+/// Whether there is a sealed key of an account with this number.
+pub( crate ) fn has_key( tx: &Tx , whose: Whose , account: Uuid , number: u64 ) -> Result<bool> {
+	Ok( tx.get::<String>( whose.keys() , &whose.place( &place_of( account , number ) ) )?.is_some() )
+}
+
+/// Every sealed key of somebody's accounts.
+pub( crate ) fn sealed_keys( tx: &Tx , whose: Whose ) -> Result<Json> {
+	let mut found = Vec::new();
+	for ( place , key ) in whose.all::<String>( tx , whose.keys() )? {
+		let ( account , number ) = read_place( &place )?;
+		found.push( Json::object( [
+			( "id" , account.into() ) ,
+			( "number" , number.into() ) ,
+			( "key" , key.into() ) ,
+		]));
+	}
+	Ok( Json::List( found ) )
+}
+
+/// Deletes the sealed keys of an account that somebody else has now. Its public ones stay.
+pub( crate ) fn forget_sealed( tx: &WriteTx , whose: Whose , account: Uuid ) -> Result<()> {
+	tx.delete_all( whose.keys() , &whose.place( account.as_bytes() ) )
+}
+
+/// Deletes what somebody could come back with after a merge. What they signed stays.
+pub( crate ) fn forget_way_back( tx: &WriteTx , person: Uuid ) -> Result<()> {
+	let whose = Whose::Person( person );
+	tx.delete_all( whose.keys() , &whose.place( &[] ) )?;
+	tx.delete_all( whose.holders() , &whose.place( &[] ) )?;
+	tx.delete( crate::store::PERSON_RECOVERY , person.as_bytes() )
+}
+
 /// Deletes the keys of an account.
 pub( crate ) fn forget_account( tx: &WriteTx , whose: Whose , account: Uuid ) -> Result<()> {
 	tx.delete_all( whose.keys() , &whose.place( account.as_bytes() ) )?;

@@ -633,6 +633,7 @@ impl Host {
 			Arc::clone( &apps ) ,
 			settings.data_dir.clone() ,
 			space.clone() ,
+			Duration::from_secs( 30 * 24 * 60 * 60 ) ,
 		)
 		.unwrap();
 		carrying.register( &mut registry );

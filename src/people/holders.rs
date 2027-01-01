@@ -109,6 +109,7 @@ impl People {
 				let wrap = owner::wrap_of( tx , signed_in.person )?;
 				fields.insert( "wrap".to_owned() , wrap.map( |wrap| wrap.to_json() ).into() );
 				fields.insert( "public_texts".to_owned() , owner::texts_of( tx , whose )? );
+				fields.insert( "returned".to_owned() , carry::returned_to( tx , signed_in.person )? );
 			}
 			Ok( Json::Object( fields ) )
 		})
@@ -124,6 +125,17 @@ impl People {
 
 	/// Saves a new version of one's own list. Setup and joining make the first one.
 	pub( super ) fn change_list( &self , signed_in: SignedIn , input: &Input ) -> Result<()> {
+		self.change_list_with( signed_in , input , |_| Ok( () ) , |_| Ok( () ) )
+	}
+
+	/// The same with something that is done first and something at the end, all in one write.
+	pub( crate ) fn change_list_with(
+		&self ,
+		signed_in: SignedIn ,
+		input: &Input ,
+		first: impl FnOnce( &WriteTx ) -> Result<()> ,
+		last: impl FnOnce( &WriteTx ) -> Result<()> ,
+	) -> Result<()> {
 		let person = self.database.view( |tx| read_person( tx , signed_in.person ) )?;
 		let change = Change::read( input , person.whose( signed_in.person ) )?;
 		let part = |name| -> Result<Option<Input> , Failure> {
@@ -134,11 +146,11 @@ impl People {
 		let public_text = part( "public_text" )?;
 		let pick = part( "pick" )?;
 		let renewed = change.renewed();
-		let may_recover = self.database.view( |tx| self.may_recover( tx , signed_in.person ) )?;
 		// Also before that, so that it is noted if the host stops in between.
 		self.mark_renewed( signed_in.person , &renewed )?;
 		self.database.update( |tx| {
 			still_signed_in( tx , signed_in.session )?;
+			first( tx )?;
 			let own = Some( signed_in.session );
 			if !person.owner {
 				if !owner::has_list( tx , change.whose() )? {
@@ -153,14 +165,20 @@ impl People {
 					return Err( Failure::bad_input( "public_text" , problem ).into() );
 				}
 				// The owner does not want to be able to open their docs.
+				let may_recover = self.may_recover( tx , signed_in.person )?;
 				let wrap = wrap.as_ref().filter( |_| may_recover );
-				return owner::save_wrap( tx , signed_in.person , wrap );
+				owner::save_wrap( tx , signed_in.person , wrap )?;
+				// A new key takes in what came back from a merge.
+				if !renewed.is_empty() {
+					carry::has_taken( tx , signed_in.person )?;
+				}
+				return last( tx );
 			}
-			let first = start_over::first_key( tx )?;
-			if !owner::has_list( tx , Whose::Owner )? && first.is_none() {
+			let first_key = start_over::first_key( tx )?;
+			if !owner::has_list( tx , Whose::Owner )? && first_key.is_none() {
 				return Err( Failure::not_allowed( "This host has no owner key." ).into() );
 			}
-			save_list( tx , signed_in.person , own , change , first )?;
+			save_list( tx , signed_in.person , own , change , first_key )?;
 			if let Some( text ) = &owner_text {
 				owner::save_owner_text( tx , text )?;
 			}
@@ -175,7 +193,7 @@ impl People {
 			if input.value( "wraps" ).is_some() {
 				owner::save_wraps( tx , input )?;
 			}
-			if first.is_some() {
+			if first_key.is_some() {
 				// Without keys, an account could not open anything.
 				let accounts = start_over::accounts_of( tx , signed_in.person )?;
 				if accounts.iter().any( |( _ , account )| account.public.is_none() ) {
@@ -190,7 +208,7 @@ impl People {
 	}
 
 	/// Notes that the lists of somebody's accounts with new keys need new secrets.
-	fn mark_renewed( &self , person: Uuid , accounts: &BTreeSet<Uuid> ) -> Result<()> {
+	pub( crate ) fn mark_renewed( &self , person: Uuid , accounts: &BTreeSet<Uuid> ) -> Result<()> {
 		for account in accounts {
 			// One that was merged into another one is on lists for that one.
 			let found = self.database.view( |tx| any_account( tx , *account ) )?;

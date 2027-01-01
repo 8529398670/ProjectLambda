@@ -35,7 +35,9 @@ const Person = {
 			this.pick( one ),
 			...one.places.map( ( place ) => this.place( place ) ),
 			isOwner && !one.is_owner && await this.add( one ),
-			isOwner && !one.is_owner && await Carry.of( one ),
+			isOwner && await Carry.of( one ),
+			isOwner && one.is_owner && await Merge.of( one ),
+			isOwner && !one.is_owner && await Union.of( one ),
 			one.may_change && await Copies.card( one ),
 			one.may_change && await Copies.duplicate( one ),
 			isOwner && !one.is_owner && Copies.mirrors( one ),
@@ -53,7 +55,9 @@ const Person = {
 		const own = items.find( ( one ) => one.instance.id === instance.id && !one.is_over );
 		if ( !own ) return null;
 		const { me , ask } = await Sharing.open( await Page.openAccount( own.id ) );
-		return Trust.of( me , ask , [ ...new Set( [ id , ...places.map( ( { account } ) => account ) ] ) ] );
+		const ids = [ ...new Set( [ id , ...places.map( ( { account } ) => account ) ] ) ];
+		// This tab can know them from before a merge, or from before one was taken apart.
+		return Trust.anew( me , ask , ids );
 	},
 
 	// restore makes the link that opens somebody's docs. Whose they are is not for the host to say.

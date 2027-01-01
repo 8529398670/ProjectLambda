@@ -435,6 +435,11 @@ pub( crate ) fn mark_renewed( tx: &WriteTx , account: Uuid , now: Timestamp ) ->
 ///
 /// Those of the disk.
 pub( crate ) fn forget_account( tx: &WriteTx , account: Uuid , now: Timestamp ) -> Result<()> {
+	// Nobody is left for those that it stood for either.
+	for id in with_behind( tx , account )?.into_iter().skip( 1 ) {
+		super::stands::end( tx , id , account )?;
+		forget_account( tx , id , now )?;
+	}
 	for ( _ , id ) in super::feed::alone( tx , account )? {
 		tx.delete( LIST_KEYS , &pair( id , account ) )?;
 		tx.delete( LISTS_OF , &pair( account , id ) )?;

@@ -1088,6 +1088,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		Arc::clone( &apps ) ,
 		settings.data_dir.clone() ,
 		space.clone() ,
+		settings.removed ,
 	)?;
 	carrying.register( &mut registry );
 	carrying.sweep_often()?;

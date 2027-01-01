@@ -22,10 +22,9 @@ use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
 use self::due::Known;
-use self::record::Schedule;
 pub( crate ) use self::record::{
-	Does , after_restore , count_moving , entries_seen , forget_account , move_all , rights_of ,
-	show_for , size_of ,
+	Does , Schedule , after_restore , all , bring_back , count , count_moving , entries_seen ,
+	forget_account , hand_on , move_all , rights_of , show_for , size_of ,
 };
 pub use self::times::Cron;
 pub( crate ) use self::undo::{ Changed , take_back };

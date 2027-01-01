@@ -7,10 +7,12 @@ use std::collections::{ BTreeMap , BTreeSet };
 use anyhow::Result;
 use serde::{ Deserialize , Serialize };
 
+use super::Sight;
+use super::store::{ JOINED , Reaches , pair };
 use super::text::{ List , Who };
 use crate::encryption::Uuid;
 use crate::json::Json;
-use crate::store::{ STANDS , Tx };
+use crate::store::{ LIST_NUMBERS , LISTS_OF , STANDS , Tx , WriteTx };
 
 /// Who stands for an account that was merged.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Serialize , Deserialize ) ]
@@ -32,8 +34,13 @@ pub( crate ) struct Stands {
 	pub via: Option<Uuid> ,
 }
 
-/// Every one of an instance, by the account that went and the one that stays. One that is taken apart can
-/// go into another one afterwards. There are few, and mostly none.
+/// The place of a merge: the account that went, and the one that stays. One that is taken apart can go
+/// into another one afterwards, and what was signed meanwhile still counts.
+fn place_of( from: Uuid , into: Uuid ) -> Vec<u8> {
+	[ from.as_bytes() , into.as_bytes() ].concat()
+}
+
+/// Every one of an instance. There are few, and mostly none.
 pub( super ) fn all( tx: &Tx ) -> Result<Vec<( Uuid , Stands )>> {
 	let found = tx.all::<Stands>( STANDS )?.into_iter();
 	found.map( |( place , one )| Ok( ( Uuid::from_slice( &place[ ..16 ] )? , one ) ) ).collect()
@@ -102,4 +109,59 @@ pub( super ) fn acts_as( tx: &Tx , list: &List , account: Uuid , ever: bool ) ->
 	}
 	let on = found.iter().find( |id| list.is_on( Who::Account( **id ) ) );
 	Ok( on.copied().unwrap_or( account ) )
+}
+
+/// Whether an account gets to a list under its own name.
+pub( crate ) fn gets_to( tx: &Tx , account: Uuid , list: Uuid ) -> Result<bool> {
+	Ok( tx.get::<Reaches>( LISTS_OF , &pair( account , list ) )?.is_some() )
+}
+
+/// The lists on which two accounts are with different rights.
+pub( crate ) fn clashes( tx: &Tx , one: Uuid , other: Uuid ) -> Result<Vec<Uuid>> {
+	let ( first , second ) = ( Sight::new( tx , one ) , Sight::new( tx , other ) );
+	let mut found = Vec::new();
+	for ( _ , id ) in super::feed::alone( tx , one )? {
+		if let ( Some( a ) , Some( b ) ) = ( first.in_list( id )? , second.in_list( id )? )
+			&& a != b
+		{
+			found.push( id );
+		}
+	}
+	found.sort_unstable();
+	Ok( found )
+}
+
+/// Saves who stands for one from now on, with a number that no browser knows yet.
+fn put( tx: &WriteTx , from: Uuid , one: Stands ) -> Result<()> {
+	let at = tx.get::<u64>( LIST_NUMBERS , JOINED )?.unwrap_or( 0 ) + 1;
+	tx.put( LIST_NUMBERS , JOINED , &at )?;
+	tx.replace( STANDS , &place_of( from , one.into ) , &Stands { at , ..one } )
+}
+
+/// Has an account stand for another one, and for all that this one stood for. Doing it again changes
+/// nothing.
+pub( crate ) fn begin( tx: &WriteTx , from: Uuid , into: Uuid , takes_more: bool ) -> Result<()> {
+	let all = all( tx )?;
+	let mut now = all.iter().filter( |( _ , one )| !one.is_over );
+	if now.any( |( id , one )| *id == from && one.into == into ) {
+		return Ok( () );
+	}
+	for ( id , one ) in all.iter().filter( |( _ , one )| one.into == from && !one.is_over ) {
+		put( tx , *id , Stands { is_over: true , ..*one } )?;
+		put( tx , *id , Stands { into , via: Some( from ) , ..*one } )?;
+	}
+	put( tx , from , Stands { into , takes_more , at: 0 , is_over: false , via: None } )
+}
+
+/// Ends that. What came with the account goes back to it.
+pub( crate ) fn end( tx: &WriteTx , from: Uuid , into: Uuid ) -> Result<()> {
+	for ( id , one ) in all( tx )?.into_iter().filter( |( _ , one )| one.into == into && !one.is_over ) {
+		if id == from || one.via == Some( from ) {
+			put( tx , id , Stands { is_over: true , ..one } )?;
+		}
+		if one.via == Some( from ) {
+			put( tx , id , Stands { into: from , via: None , ..one } )?;
+		}
+	}
+	Ok( () )
 }

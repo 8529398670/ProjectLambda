@@ -44,7 +44,7 @@ const Went = {
 
 	// heldBy gives who had an account one after the other, if its person was merged with another one: the
 	// `texts` that say whose key signed each key of it, the number of the `last` one before whoever has it now,
-	// and the `people`. The owner signed each time that it went to somebody, with the first keys of both, and
+	// and the `firsts`, the first key of each. The owner signed each time that it went to somebody, with the first keys of both, and
 	// so did the account, with the newest key that it had then. So nobody can sign another one of that time
 	// afterwards. There is nothing if it always had the same person.
 	async heldBy( id , now , { before = [] , people = [] , owner_texts } , keys , root ) {
@@ -79,7 +79,7 @@ const Went = {
 		if ( holder !== now ) throw new CannotOpen();
 		const own = await textsOf( now , all.at( -1 ).keys.to );
 		for ( const chain of chains ) await Firsts.keep( "went" , chain[ 0 ].from , { number: chain.at( -1 ).number , hash: chain.at( -1 ).hash } );
-		return { texts: [ ...texts , ...own.filter( ( { number } ) => number > last ) ] , last , people: new Set( all.flatMap( ( { from , to } ) => [ from , to ] ) ) };
+		return { texts: [ ...texts , ...own.filter( ( { number } ) => number > last ) ] , last , firsts: new Map( [ ...known ].map( ( [ person , [ { hash } ] ] ) => [ person , hash ] ) ) };
 	},
 
 	// standsFor gives the accounts that were merged into one: { account , takes_more , is_over }. The host

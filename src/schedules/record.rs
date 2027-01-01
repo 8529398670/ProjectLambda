@@ -372,6 +372,39 @@ pub fn move_all(
 	from.update( |tx| forget_account( tx , account ) )
 }
 
+/// Gives those of an account to the one that stands for it. What has the same name there stays.
+pub fn hand_on( tx: &WriteTx , account: Uuid , into: Uuid ) -> Result<()> {
+	for ( _ , one ) in all( tx , Some( account ) )? {
+		let id = id_of( into , one.app , one.maker , &one.name );
+		let same = match one.when {
+			When::Changes( collection ) => BTreeMap::from( [ ( collection , collection ) ] ) ,
+			_ => BTreeMap::new() ,
+		};
+		if let Some( one ) = moved( &one , into , &same )
+			&& find( tx , into , id )?.is_none()
+		{
+			put( tx , id , None , Some( &one ) )?;
+		}
+	}
+	forget_account( tx , account )
+}
+
+/// Gives an account back what ran for it. It waits until its person has it run again.
+pub fn bring_back( tx: &WriteTx , account: Uuid , was: &[ ( Uuid , Schedule ) ] ) -> Result<()> {
+	for ( id , one ) in was {
+		if one.key.is_none() && find( tx , account , *id )?.is_none() {
+			let one = Schedule {
+				paused: Some( Paused::ByHand ) ,
+				job: None ,
+				right: None ,
+				..one.clone()
+			};
+			put( tx , *id , None , Some( &one ) )?;
+		}
+	}
+	Ok( () )
+}
+
 pub fn count( tx: &Tx , account: Uuid ) -> Result<usize> {
 	Ok( tx.places( SCHEDULES , account.as_bytes() , None , usize::MAX )?.len() )
 }

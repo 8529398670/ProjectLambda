@@ -19,10 +19,10 @@ use crate::owner::read_id_of;
 use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 
 /// How much of the contents a browser gets at once.
-const MOST_BYTES: usize = 4 * 1024 * 1024;
+pub( super ) const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// What goes in the activity log.
-pub( crate ) const NOTED: [ &str; 7 ] = [
+pub( crate ) const NOTED: [ &str; 15 ] = [
 	"carry.start" ,
 	"carry.stop" ,
 	"carry.rest" ,
@@ -30,11 +30,19 @@ pub( crate ) const NOTED: [ &str; 7 ] = [
 	"copies.agree" ,
 	"copies.refuse" ,
 	"copies.switch" ,
+	"merges.start" ,
+	"merges.apart" ,
+	"unions.start" ,
+	"unions.give" ,
+	"unions.refuse" ,
+	"unions.take" ,
+	"unions.part" ,
+	"unions.return" ,
 ];
 
 type Do = fn( &Arc<Carrying> , &Call , &Input ) -> Result<Json>;
 
-const VERBS: [ ( &str , bool , Do ); 21 ] = [
+const VERBS: [ ( &str , bool , Do ); 36 ] = [
 	( "copies.list" , false , |carrying , call , _| carrying.offers( call ) ) ,
 	( "copies.people" , false , |carrying , call , input| carrying.who_takes( call , input ) ) ,
 	( "copies.part" , false , |carrying , call , input| carrying.read_part( call , input ) ) ,
@@ -105,6 +113,68 @@ const VERBS: [ ( &str , bool , Do ); 21 ] = [
 		let name = carrying.name_of( id )?;
 		carrying.stop( id )?;
 		carrying.people.note( call , NOTED[ 1 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 8 ] , true , |carrying , call , input| {
+		let name = carrying.take_apart( call , input )?;
+		carrying.people.note( call , NOTED[ 8 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( "merges.due" , false , |carrying , call , input| carrying.merge_due( call , input ) ) ,
+	( "merges.list" , false , |carrying , call , _| {
+		check_owner( carrying , call )?;
+		carrying.merges()
+	}) ,
+	( "merges.plan" , false , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		carrying.plan_merge( call , input )
+	}) ,
+	( "merges.put" , true , |carrying , call , input| {
+		carrying.merge_put( call , input )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 7 ] , true , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		let ( id , name ) = carrying.start_merge( call , input )?;
+		carrying.people.note( call , NOTED[ 7 ] , &name )?;
+		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
+	}) ,
+	( "unions.list" , false , |carrying , call , _| carrying.unions( call ) ) ,
+	( "unions.look" , false , |carrying , call , input| carrying.look_union( call , input ) ) ,
+	( "unions.plan" , false , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		carrying.plan_union( call , input )
+	}) ,
+	( NOTED[ 9 ] , true , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		let ( id , name ) = carrying.start_union( call , input )?;
+		carrying.people.note( call , NOTED[ 9 ] , &name )?;
+		Ok( Json::object( [ ( "id" , id.into() ) ] ) )
+	}) ,
+	( NOTED[ 10 ] , true , |carrying , call , input| {
+		let name = carrying.give_union( call , input )?;
+		carrying.people.note( call , NOTED[ 10 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 11 ] , true , |carrying , call , input| {
+		let name = carrying.refuse_union( call , input )?;
+		carrying.people.note( call , NOTED[ 11 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 12 ] , true , |carrying , call , input| {
+		let name = carrying.take_union( call , input )?;
+		carrying.people.note( call , NOTED[ 12 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 13 ] , true , |carrying , call , input| {
+		check_owner( carrying , call )?;
+		let name = carrying.part_union( input )?;
+		carrying.people.note( call , NOTED[ 13 ] , &name )?;
+		Ok( Json::Null )
+	}) ,
+	( NOTED[ 14 ] , true , |carrying , call , input| {
+		let name = carrying.return_union( call , input )?;
+		carrying.people.note( call , NOTED[ 14 ] , &name )?;
 		Ok( Json::Null )
 	}) ,
 ];
@@ -189,6 +259,7 @@ impl Preview {
 			( "missing" , names_to_json( &self.missing ) ) ,
 			( "schedules" , self.schedules.into() ) ,
 			( "shared" , Json::List( shared.collect() ) ) ,
+			( "went" , self.went.clone() ) ,
 			( "preview" , self.hash.as_str().into() ) ,
 		])
 	}
@@ -318,14 +389,8 @@ fn read_under( list: &Object ) -> Result<Under> {
 	})
 }
 
-fn put( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json> {
-	let ( id , _ ) = carried( carrying , call , input )?;
-	if [ "went" , "keys" , "group" ].iter().any( |name| input.value( name ).is_some() ) {
-		carrying.sign( id , call.signed_in()?.person , input )?;
-	}
-	if input.value( "docs" ).is_none() {
-		return Ok( Json::Null );
-	}
+/// Reads docs as a browser signed them again.
+pub( super ) fn read_resigned( input: &Input ) -> Result<Vec<Resigned>> {
 	let sent = input.objects( "docs" )?;
 	if sent.len() > BATCH {
 		return Err( Failure::bad_input( "docs" , &format!( "At most {BATCH} at once." ) ).into() );
@@ -344,7 +409,18 @@ fn put( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json>
 			list: one.optional_object( "list" )?.map( read_under ).transpose()? ,
 		})
 	};
-	let docs: Vec<_> = sent.iter().map( read ).collect::<Result<_>>()?;
+	sent.iter().map( read ).collect()
+}
+
+fn put( carrying: &Arc<Carrying> , call: &Call , input: &Input ) -> Result<Json> {
+	let ( id , _ ) = carried( carrying , call , input )?;
+	if [ "went" , "keys" , "group" ].iter().any( |name| input.value( name ).is_some() ) {
+		carrying.sign( id , call.signed_in()?.person , input )?;
+	}
+	if input.value( "docs" ).is_none() {
+		return Ok( Json::Null );
+	}
+	let docs = read_resigned( input )?;
 	carrying.put( id , &docs )?;
 	Ok( Json::Null )
 }

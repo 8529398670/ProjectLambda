@@ -14,7 +14,7 @@ class SharedLists {
 		// key_number } at the place of its number, `secrets` has those that are open, by number, and
 		// `sure` is the number of the last version that is proven.
 		// `keysThere` has the keys of one's accounts in the places that lists came along from.
-		Object.assign( this , { account , isApart , lists: new Map() , loading: Promise.resolve() , keysThere: new Map() } );
+		Object.assign( this , { account , isApart , lists: new Map() , loading: Promise.resolve() , keysThere: new Map() , soughtKeys: new Map() } );
 	}
 
 	bad( id ) {
@@ -93,8 +93,7 @@ class SharedLists {
 				least.set( one.by , one.key_number );
 			}
 			if ( was && was !== this.account && !this.keysThere.has( was ) ) this.keysThere.set( was , await Keys.of( was ).catch( () => null ) );
-			// The secret can be sealed for an account that was merged into this one.
-			for ( const { member , number } of keys ) if ( this.isMine( member ) && member !== this.account && !this.keysThere.get( member )?.all.has( number ) ) this.keysThere.set( member , await Keys.of( member , this.keysThere.has( member ) ).catch( () => null ) );
+			await this.openMerged( keys );
 			const { hash , list: { number } } = all.at( -1 );
 			const wasSure = seen ? seen.sure ?? seen.number : known.sure ?? 0;
 			const sure = this.isApart ? number : this.sureOf( all , wasSure );
@@ -102,6 +101,19 @@ class SharedLists {
 			const secrets = all.at( -1 ).list.secret.number === known.versions.at( -1 )?.list.secret.number ? known.secrets : new Map();
 			this.lists.set( id , { versions: all , secrets , sure , said: { name , due , keys , older , was , heir , no_keys: more.no_keys === true , opened_by_keys: more.opened_by_keys ?? [] } } );
 		}));
+	}
+
+	// openMerged gets the keys of accounts that were merged into this one, for which the secret of a list can
+	// be sealed. The tab can have had the lists before it heard of the merge, so it looks at all of them.
+	async openMerged( wanted = [ ...this.lists.values() ].flatMap( ( { said } ) => said.keys ) ) {
+		if ( Trust.behind( this.account , this.account ).length === 0 ) return;
+		for ( const { member , number } of wanted ) {
+			if ( member === this.account || !this.isMine( member ) || this.keysThere.get( member )?.all.has( number ) ) continue;
+			// Every answer with docs comes by here, and one that is missing is not asked for each time.
+			if ( performance.now() - ( this.soughtKeys.get( member ) ?? -Infinity ) < Trust.AGAIN ) continue;
+			this.soughtKeys.set( member , performance.now() );
+			this.keysThere.set( member , await Keys.of( member , this.keysThere.has( member ) ).catch( () => null ) );
+		}
 	}
 
 	// sureOf gives the number of the last version that is proven, from the last one that was so when this

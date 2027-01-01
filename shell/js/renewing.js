@@ -5,14 +5,16 @@
 // account manages get new secrets, which only the newest keys open.
 const Renewing = {
 	// before gives that by account. It runs while the keys of the owner are still opening, so it can use
-	// nothing that waits for those.
-	async before( accounts ) {
+	// nothing that waits for those. With `isSure` nobody is asked about any of it, because it was the same
+	// human being who signed it.
+	async before( accounts , isSure = false ) {
 		const found = new Map();
 		try {
 			const { items } = await Transport.send( "signed.read" );
-			for ( const { account , lists , links , known } of items ) {
+			for ( const { account , lists , links , known , is_behind: isBehind } of items ) {
 				const keys = accounts.get( account );
-				if ( !keys ) continue;
+				// What an account signed before it was merged into another one is signed again only then.
+				if ( !keys || isBehind && !isSure ) continue;
 				const some = { lists: [] , links: [] , known: [] , unsure: { links: [] , known: [] } };
 				const counts = async ( label , fields , { signature , key_number: number } , isKept ) => {
 					const key = keys.all.get( number );
@@ -27,19 +29,33 @@ const Renewing = {
 					if ( id === one.id && await counts( "list.text" , [ one.text ] , one , isKept ) ) some.lists.push( { id , number , hash } );
 				}
 				for ( const { id , text , ...one } of links ) {
-					if ( JSON.parse( text ).id === id && await counts( "link.text" , [ text ] , one , () => Links.isKept( id , text ) ) ) ( await Links.isOwn( id , text ) ? some : some.unsure ).links.push( { id , text } );
+					if ( JSON.parse( text ).id === id && await counts( "link.text" , [ text ] , one , () => Links.isKept( id , text ) ) ) ( isSure || await Links.isOwn( id , text ) ? some : some.unsure ).links.push( { id , text } );
 				}
 				for ( const { person , name , hash , number , signature } of known ) {
 					const isKept = async () => {
 						const kept = await Store.kept( "people" , person );
 						return kept?.first === hash && !kept.isUnchecked;
 					};
-					if ( await counts( "person.known" , [ person , Crypt.fromBase64( hash ) ] , { signature , key_number: number } , isKept ) ) ( await Firsts.of( "own_known" , `${account} ${person}` ) === hash ? some : some.unsure ).known.push( { person , name , hash } );
+					if ( await counts( "person.known" , [ person , Crypt.fromBase64( hash ) ] , { signature , key_number: number } , isKept ) ) ( isSure || await Firsts.of( "own_known" , `${account} ${person}` ) === hash ? some : some.unsure ).known.push( { person , name , hash } );
 				}
 				found.set( account , some );
 			}
 		} catch ( error ) { console.error( error ); }
 		return found;
+	},
+
+	// join puts what other accounts signed to that. Where one of them has another one that stands for it,
+	// that one knows the same people from then on.
+	join( found , more , into ) {
+		const all = new Map( found );
+		for ( const [ account , some ] of more ) {
+			const to = into.get( account );
+			if ( !to ) { all.set( account , some ); continue; }
+			const own = all.get( to ) ?? { lists: [] , links: [] , known: [] , unsure: { links: [] , known: [] } };
+			const isNew = ( { person } ) => !own.known.some( ( one ) => one.person === person );
+			all.set( to , { ...own , known: [ ...own.known , ...some.known.filter( isNew ) ] } );
+		}
+		return all;
 	},
 
 	// renewed notes it once there are new keys, and does the rest while the person goes on. If that does

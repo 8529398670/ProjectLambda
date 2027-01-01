@@ -1,6 +1,7 @@
 //! The docs of the collections: reading them, changing them, and who may do that.
 
 mod adding;
+pub( crate ) mod apart;
 pub( crate ) mod carrying;
 pub( crate ) mod check;
 mod copies;
@@ -9,6 +10,7 @@ mod fields;
 mod handing;
 mod history;
 mod holder;
+mod joining;
 mod news;
 mod once;
 mod opened;
@@ -455,6 +457,11 @@ impl Docs {
 			( "docs.give" , true , Self::give_away ) ,
 			( "docs.move" , true , Self::move_to_list ) ,
 			( "groups.delete" , true , Self::delete_group ) ,
+			( "groups.join" , true , Self::join_groups ) ,
+			( "groups.joined" , false , Self::joined_groups ) ,
+			( "groups.join_due" , true , Self::join_due ) ,
+			( "groups.part" , true , Self::part_groups ) ,
+			( "groups.parted" , true , Self::parted_groups ) ,
 			( "groups.list" , false , Self::list_groups ) ,
 			( "groups.move" , true , Self::move_to_group ) ,
 			( "groups.rename" , true , Self::rename_group ) ,

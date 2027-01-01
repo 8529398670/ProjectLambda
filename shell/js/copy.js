@@ -77,8 +77,8 @@ class Copy {
 	// openMerged gets the keys of accounts that were merged into this one. What they signed last is sealed
 	// with those.
 	async openMerged( isFresh = false ) {
-		if ( isFresh ) Trust.accounts.delete( `${this.account} ${this.account}` );
-		await Trust.of( this.account , this.ask , [ this.account ] );
+		if ( isFresh ) await Trust.anew( this.account , this.ask , [ this.account ] );
+		else await Trust.of( this.account , this.ask , [ this.account ] );
 		for ( const { account } of Trust.behind( this.account , this.account , true ) ) {
 			if ( !this.keysThere.has( account ) ) this.keysThere.set( account , await Keys.of( account ) );
 		}
@@ -257,6 +257,7 @@ class Copy {
 			if ( !item.deleted && !item.expired && !this.isOver( item ) || !item.sealed?.right || !await this.isSigned( item , proofs , true ) ) throw this.bad( item.id );
 			( item.deleted ? unsure : ended ).add( item.uuid );
 		}));
+		if ( items.some( ( { list } ) => list ) ) await this.lists.openMerged();
 		const allowed = new Map();
 		for ( const { uuid , sealed } of items ) if ( sealed?.permit ) allowed.set( uuid , ( await proofs.permit( sealed.permit ) )?.may( this.placeOf( {} ) ).change.get( uuid )?.[ 0 ] ?? 0 );
 		// The key with which an account signed the list that a change by an API key counts by, or with which

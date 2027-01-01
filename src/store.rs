@@ -65,6 +65,10 @@ pub const OWNER_RECOVERY: Bucket = Bucket( "owner_recovery" );
 pub const WENT: Bucket = Bucket( "went" );
 /// What is on its way from one place to another: how far it is, and what it still needs.
 pub const CARRIES: Bucket = Bucket( "carries" );
+/// Merges that can still be taken apart.
+pub const MERGES: Bucket = Bucket( "merges" );
+/// Two people who become one, until that is final.
+pub const UNIONS: Bucket = Bucket( "unions" );
 /// The copies that somebody offers to somebody else.
 pub const OFFERS: Bucket = Bucket( "offers" );
 /// The versions of the overall pick, by their numbers.
@@ -178,6 +182,10 @@ pub const KEY_SUBKEYS: Bucket = Bucket( "key_subkeys" );
 pub const LISTS_OF: Bucket = Bucket( "lists_of" );
 /// Account that was merged into another one of the instance: which one stands for it.
 pub const STANDS: Bucket = Bucket( "stands" );
+/// Group that was merged into another one: which one, and since when.
+pub const GROUPS_JOINED: Bucket = Bucket( "groups_joined" );
+/// The docs that came from such a group, by the group, the collection and the doc.
+pub const GROUP_DOCS: Bucket = Bucket( "group_docs" );
 /// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
 pub const LIST_CHANGES: Bucket = Bucket( "list_changes" );
 /// How often somebody came to a list.
@@ -297,7 +305,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 78 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 80 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -321,6 +329,8 @@ pub const HOST_BUCKETS: [ Bucket; 78 + cfg!( feature = "portal" ) as usize ] = [
 	OWNER_RECOVERY ,
 	WENT ,
 	CARRIES ,
+	MERGES ,
+	UNIONS ,
 	OFFERS ,
 	PICKS ,
 	PERSON_PUBLIC ,
@@ -380,7 +390,7 @@ pub const HOST_BUCKETS: [ Bucket; 78 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 53 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 55 ] = [
 	CARRIED ,
 	OFFERED ,
 	COLLECTIONS ,
@@ -422,6 +432,8 @@ pub const INSTANCE_BUCKETS: [ Bucket; 53 ] = [
 	KEY_SUBKEYS ,
 	LISTS_OF ,
 	STANDS ,
+	GROUPS_JOINED ,
+	GROUP_DOCS ,
 	LIST_CHANGES ,
 	LIST_NUMBERS ,
 	LOST ,

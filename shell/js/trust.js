@@ -34,6 +34,18 @@ const Trust = {
 		return done;
 	},
 
+	// anew looks accounts up again. What is known of them counts until that is there, because docs are
+	// checked by it all the time.
+	anew( me , ask , ids ) {
+		const work = async () => {
+			await this.look( me , ask , ids );
+			return new Map( ids.map( ( id ) => [ id , this.accounts.get( `${me} ${id}` ) ?? this.nobody() ] ) );
+		};
+		const done = this.asking.then( work );
+		this.asking = done.catch( () => {} );
+		return done;
+	},
+
 	// again looks an account up that is known already, because it did something that it could not do. It
 	// can stand for another one since a merge.
 	again( me , ask , account ) {
@@ -63,8 +75,11 @@ const Trust = {
 	// root gives the hash of the owner's text that this person knows, and who they are. The owner
 	// finds their own by the key that this browser has.
 	async root( me ) {
-		const { list } = await Keys.version( me );
-		return { person: list.person ?? null , hash: list.owner?.hash , isOwn: ( one ) => !list.person && one.number === list.key_number && one.sign === list.sign };
+		return this.rootOf( ( await Keys.version( me ) ).list );
+	},
+
+	rootOf( list ) {
+		return { person: list.person ?? null , sign: list.sign , hash: list.owner?.hash , isOwn: ( one ) => !list.person && one.number === list.key_number && one.sign === list.sign };
 	},
 
 	async look( me , ask , ids ) {
@@ -92,18 +107,22 @@ const Trust = {
 		for ( const one of found.values() ) if ( one.first && !one.isOwner && one.state !== "own" && this.isOlder( one , await this.before( one ) ) ) one.state = "changed";
 		for ( const id of await Firsts.removed( [ ...found.keys() ] ) ) found.get( id ).isRemoved = true;
 		await this.vouch( found , said );
+		await this.followed( found , root );
 		for ( const [ id , one ] of found ) {
 			if ( others.has( one ) && one.state !== "vouched" ) one.state = "changed";
 			if ( one.first && !one.isOwner && one.state !== "changed" ) await this.compare( one );
-			this.accounts.set( `${me} ${id}` , Object.assign( one , { account: id } ) );
+			one.account = id;
+			// Also for one that was only looked up on the way, as it is not asked for again. It is there
+			// before anything can find the account, or docs of a merged one would be wrong for a moment.
+			const { went } = said.get( id ) ?? {};
+			if ( went && one.state !== "changed" ) {
+				one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
+				one.stands = Went.standsFor( went , one.same );
+			}
+			this.accounts.set( `${me} ${id}` , one );
 			if ( one.state === "changed" ) continue;
 			if ( one.first && id !== me ) await this.keepWhose( one );
 			await this.note( id , one.newest );
-			const { went } = said.get( id ) ?? {};
-			// Also for one that was only looked up on the way, as it is not asked for again.
-			if ( !went ) continue;
-			one.same = await Went.same( me , id , went , found ).catch( ( error ) => this.unfollowed( error ) );
-			one.stands = Went.standsFor( went , one.same );
 		}
 		for ( const id of ids ) if ( !found.has( id ) ) this.accounts.delete( `${me} ${id}` );
 	},
@@ -150,7 +169,7 @@ const Trust = {
 			const newest = Math.max( last , held?.last ?? 0 );
 			if ( keys.size > 0 && !keys.has( newest ) ) throw new CannotOpen();
 			const hashes = new Map( texts.map( ( one ) => [ one.number , one.hash ] ) );
-			return { person , isOwner , keys , newest: keys.size > 0 ? newest : 0 , state: isOwner ? "vouched" : "new" , first , number , last , hashes , ...held && { givers: held.people } };
+			return { person , isOwner , keys , newest: keys.size > 0 ? newest : 0 , state: isOwner ? "vouched" : "new" , first , number , last , hashes , sign: texts.at( -1 ).sign , ...held && { givers: held.firsts } };
 		} catch ( error ) {
 			if ( error instanceof HostError ) throw error;
 			console.error( error );
@@ -175,6 +194,26 @@ const Trust = {
 					break;
 				}
 			}
+		}
+	},
+
+	// followed is for whoever was merged with somebody whom this browser knows. The owner signed that they
+	// are one, with the first key of both, so nobody is asked about them again. One's own other accounts
+	// are known too.
+	async followed( found , root ) {
+		const known = new Set();
+		for ( const one of found.values() ) {
+			if ( one.state !== "new" && one.state !== "vouched" ) continue;
+			for ( const [ person , first ] of one.givers ?? [] ) {
+				if ( person === one.person ) continue;
+				const before = await this.before( { person } );
+				if ( before?.first === first && !before.isUnchecked ) known.add( `${one.person} ${one.first}` );
+			}
+		}
+		for ( const one of found.values() ) {
+			if ( one.state !== "new" ) continue;
+			if ( one.person === root.person && one.sign === root.sign ) one.state = "vouched";
+			else if ( known.has( `${one.person} ${one.first}` ) ) one.state = "seen";
 		}
 	},
 
@@ -330,12 +369,12 @@ const PersonKey = {
 
 	// after writes the one about a new key, from the texts that the host has. The last of them has
 	// to be about the key that this browser had until now.
-	async after( { person , key_number , sign } , texts , old , secret ) {
+	async after( { person , key_number , sign } , texts , old , secret , number = key_number + 1 ) {
 		const last = texts.at( -1 );
-		if ( !last ) return this.make( person , key_number + 1 , secret );
+		if ( !last ) return this.make( person , number , secret );
 		const known = JSON.parse( last.text );
 		if ( known.person !== person || known.number !== key_number || known.sign !== sign ) throw Owner.wrong();
-		return this.make( person , key_number + 1 , secret , { hash: Crypt.hashText( last.text ) , secret: old } );
+		return this.make( person , number , secret , { hash: Crypt.hashText( last.text ) , secret: old } );
 	},
 
 	// keepUp is for somebody who had their key before there were such texts.

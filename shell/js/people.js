@@ -26,6 +26,8 @@ const PeopleList = {
 		return [
 			places.length > 1 && this.choice( places , place ),
 			place.role === "owner" && await Carry.all( places ),
+			place.role === "owner" && await Merge.all(),
+			place.role === "owner" && await Union.all(),
 			await Everyone.card( place , { groups: apps.groups , apps: apps.items } , places.length > 1 , own ),
 			Invites.card( invites.items , { ...place , groups: apps.groups } , own ),
 			this.isAtLeast( place.role , "instance-admin" ) && ApiKeys.services( services , place ),

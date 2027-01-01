@@ -43,15 +43,19 @@ const Keys = {
 		const accounts = new Map();
 		const lock = Crypt.subkey( secret , "owner.accounts" );
 		for ( const { id , number , key } of sealed ) {
-			const own = Crypt.open( lock , "account.key" , [ id , number ] , Crypt.fromBase64( key ) );
-			const { publicKey , key: signer } = await Crypt.signer( Crypt.subkey( own , "account.sign" ) );
-			const account = accounts.get( id ) ?? { newest: 0 , all: new Map() };
-			account.all.set( number , { own , signer , sign: publicKey , collections: new Map() } );
-			account.newest = Math.max( account.newest , number );
-			accounts.set( id , account );
+			await this.add( accounts , id , number , Crypt.open( lock , "account.key" , [ id , number ] , Crypt.fromBase64( key ) ) );
 		}
 		if ( [ ...accounts.values() ].some( ( account ) => account.newest !== newest ) ) throw Owner.wrong();
 		return accounts;
+	},
+
+	// add puts one key of an account to those that are open.
+	async add( accounts , id , number , own ) {
+		const { publicKey , key: signer } = await Crypt.signer( Crypt.subkey( own , "account.sign" ) );
+		const account = accounts.get( id ) ?? { newest: 0 , all: new Map() };
+		account.all.set( number , { own , signer , sign: publicKey , collections: new Map() } );
+		account.newest = Math.max( account.newest , number );
+		accounts.set( id , account );
 	},
 
 	// forCollection gives what the keys of a collection's docs are sealed with.

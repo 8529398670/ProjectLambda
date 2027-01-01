@@ -3,8 +3,8 @@
 use super::lists::{ Crew , Draft , L , M , manager , member , name_of };
 use super::sealed::{ A , B };
 use super::*;
-use crate::lists::Sight;
-use crate::store::{ LIST_NUMBERS , STANDS };
+use crate::lists::{ self , Sight };
+use crate::store::{ LIST_NUMBERS , STANDS , WriteTx };
 
 const C: Uuid = Uuid( [ 12; 16 ] );
 const D: Uuid = Uuid( [ 13; 16 ] );
@@ -143,4 +143,28 @@ fn what_is_stored_counts_for_the_one_that_stays() {
 	let is_own =
 		|by| crew.host().instance.database.view( |tx| Sight::new( tx , by ).is_own( OTHER ) ).unwrap();
 	assert_eq!( [ ONE , THREE ].map( is_own ) , [ false , true ] );
+}
+
+#[ test ]
+fn what_came_with_an_account_goes_back_with_it() {
+	let ( crew , .. ) = before();
+	let change = |work: &dyn Fn( &WriteTx ) -> anyhow::Result<()>| {
+		crew.host().instance.database.update( work ).unwrap();
+	};
+	// OTHER becomes ONE, and then ONE becomes THREE.
+	change( &|tx| lists::stand_for( tx , OTHER , ONE , false ) );
+	assert!( crew.sees( ONE , "own" ) );
+	change( &|tx| lists::stand_for( tx , ONE , THREE , false ) );
+	assert_eq!( [ "own" , "theirs" ].map( |id| crew.sees( THREE , id ) ) , [ true; 2 ] );
+	// Doing it again changes nothing.
+	let ( .. , at ) = crew.news( THREE , "" );
+	change( &|tx| lists::stand_for( tx , ONE , THREE , false ) );
+	assert_eq!( crew.news( THREE , &at ).0 , [ ""; 0 ] );
+
+	change( &|tx| lists::stand_apart( tx , ONE , THREE ) );
+	assert_eq!( [ "own" , "mine" ].map( |id| crew.sees( THREE , id ) ) , [ false , true ] );
+	assert!( crew.sees( ONE , "own" ) );
+	change( &|tx| lists::stand_apart( tx , OTHER , ONE ) );
+	assert!( !crew.sees( ONE , "own" ) );
+	assert!( crew.sees( OTHER , "own" ) );
 }

@@ -2,7 +2,9 @@
 
 pub( crate ) mod groups;
 pub( crate ) mod journal;
+mod merge;
 pub( crate ) mod offers;
+mod union;
 mod verbs;
 pub( crate ) mod went;
 
@@ -11,6 +13,7 @@ pub use journal::Carrying;
 pub( crate ) use journal::State;
 pub( crate ) use journal::{ newest_of , renew_keys , whose_new };
 pub( crate ) use offers::{ forget_account as forget_offers , offer_all };
+pub( crate ) use union::{ has_taken , returned_to };
 #[ cfg( test ) ]
 pub( crate ) use verbs::NOTED;
 
