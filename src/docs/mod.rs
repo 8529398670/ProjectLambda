@@ -50,7 +50,7 @@ pub( crate ) use sharing::{ is_read_by , is_shared_by , may_add };
 pub use take_in::{ Counts , Fit , Taking };
 pub( crate ) use take_in::{ forget_import , take_actions };
 pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
-pub( crate ) use why::what_keeps;
+pub( crate ) use why::{ Kept , what_keeps , who_can_share };
 
 use std::path::PathBuf;
 use std::sync::{ Arc , OnceLock };

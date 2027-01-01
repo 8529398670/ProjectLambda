@@ -286,6 +286,18 @@ pub trait Callers: Send + Sync {
 	/// `no_second`, and those of the disk.
 	fn check_second( &self , signed_in: &SignedIn , verb: &str ) -> Result<()>;
 
+	/// Refuses what has to wait while the host is maintained.
+	///
+	/// # Errors
+	///
+	/// `read_only_now` or `closed_now`, and those of the disk.
+	fn check_maintenance( &self , _caller: &Caller , _verb: &Verb ) -> Result<()> {
+		Ok( () )
+	}
+
+	/// Hears how each call ended that got as far as its verb.
+	fn ended( &self , _id: Uuid , _caller: &Caller , _failure: Option<&Failure> ) {}
+
 	/// Whether the token belongs to the session.
 	fn good_csrf( &self , signed_in: &SignedIn , token: &str ) -> bool;
 

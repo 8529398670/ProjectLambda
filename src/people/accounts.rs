@@ -1,5 +1,7 @@
 //! Who a person is in an instance, and what they can be given there.
 
+use std::collections::BTreeSet;
+
 use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -250,6 +252,27 @@ impl People {
 		let person = read_person( tx , account.person )?;
 		let is_over = account.is_over( &person.time_zone , ( self.now )() );
 		Ok( ( !is_over && !person.service ).then_some( account.person ) )
+	}
+
+	/// Everybody who is at least this in an instance and can hear of it. The owner always is.
+	pub( crate ) fn who_manages(
+		&self ,
+		tx: &Tx ,
+		instance: Uuid ,
+		least: Role ,
+	) -> Result<BTreeSet<Uuid>> {
+		let mut found = BTreeSet::new();
+		for ( place , person ) in tx.all::<super::Person>( PEOPLE )? {
+			if person.owner {
+				found.insert( Uuid::from_slice( &place )? );
+			}
+		}
+		for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
+			if account.instance == instance && rank_of( tx , &account )? >= least {
+				found.extend( self.who_hears( tx , Uuid::from_slice( &place )? )? );
+			}
+		}
+		Ok( found )
 	}
 
 	/// Gives the public halves of an account's newest key. There are none if its owner

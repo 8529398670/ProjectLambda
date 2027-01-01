@@ -32,6 +32,8 @@ Renewing.renewLists = async () => {};
 Granting.before = async () => new Map();
 const Live = { did: () => {} };
 const Away = { heard: () => {} , isAway: false , isLost: () => false , back: () => {} };
+const Reports = { heard: () => {} };
+const Maintenance = { CODES: new Set() };
 // Nothing waits here: what does not work fails.
 const Waiting = {
 	keeps: () => false,

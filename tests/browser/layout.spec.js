@@ -11,7 +11,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 		test( "the screens of the shell fit" , async ( { owner , browser , host } , info ) => {
 			// It looks at every screen in every theme, which takes Safari's engine nearly a minute.
 			test.slow();
-			const check = checkOf( owner , info , touch );
+			const check = checkOf( owner , info , touch , { scrolls: "#bar [role=menu]" } );
 			await owner.goto( "/" );
 			await owner.locator( ".shell-app" ).first().waitFor();
 			await owner.evaluate( () => { document.getElementById( "home-icon" ).hidden = false; } );

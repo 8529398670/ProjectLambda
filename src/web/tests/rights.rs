@@ -97,6 +97,15 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"my_schedules.run" ,
 			"my_schedules.save" ,
 			"my_schedules.times" ,
+			"reports.answer" ,
+			"reports.list" ,
+			"reports.picture" ,
+			"reports.send" ,
+			"asking.ask" ,
+			"asking.drop" ,
+			"asking.let_in" ,
+			"asking.list" ,
+			"notes.close" ,
 			"notices.choices" ,
 			"notices.choose" ,
 			"notices.count" ,
@@ -170,6 +179,11 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 	(
 		Who::InstanceAdmin ,
 		&[
+			"app_usage.list" ,
+			"errors.list" ,
+			"notes.list" ,
+			"notes.remove" ,
+			"notes.save" ,
 			"exports.code" ,
 			"instances.set_limits" ,
 			"members.set_limits" ,
@@ -189,6 +203,9 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"hooks.remove" ,
 			"hooks.renew" ,
 			"hooks.save" ,
+			"app_usage.unused" ,
+			"maintenance.end" ,
+			"maintenance.plan" ,
 			"owner.publish" ,
 			"restores.make" ,
 			"restores.read" ,
@@ -463,6 +480,7 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 	let mut input = json!( {
 		"instance": instance.to_string() , "account": account.to_string() , "app": app.to_string() ,
 		"role": "viewer" , "limits": {} , "days": 3 , "name": "Robot" , "ends": "2999-01-01" , "trash": true ,
+		"text": "Hello" ,
 		"id": Uuid::random().to_string() ,
 	});
 	if verb.starts_with( "webhooks." ) {
@@ -471,6 +489,9 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 	if verb == "webhooks.test" {
 		let saved = owner.shell( host , "webhooks.save" , &input );
 		assert_eq!( code( &saved ) , "" , "{saved}" );
+	}
+	if verb == "notes.save" {
+		input[ "ends" ] = Value::Null;
 	}
 	if verb == "exports.code" {
 		input[ "app" ] = "test".into();

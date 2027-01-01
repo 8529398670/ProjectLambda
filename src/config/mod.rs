@@ -90,6 +90,11 @@ pub struct Settings {
 	pub locks_last: Duration ,
 	/// How long the result of a request with a retry key is kept.
 	pub retry_keys: Duration ,
+	/// How many addresses somebody can ask for access to in a day.
+	pub asks_a_day: usize ,
+	/// How long the counts of each day and a closed report are kept.
+	pub usage: Duration ,
+	pub reports: Duration ,
 	/// How long an upload is kept to which nothing more comes.
 	pub uploads: Duration ,
 	/// How long an export can be downloaded, and how long one that arrives waits for the owner.
@@ -669,7 +674,13 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
 	let exports = keeping.duration( "exports" , DAY , HOUR , 30 * DAY );
 	let removed = keeping.duration( "removed" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
+	let usage = keeping.duration( "usage" , 365 * DAY , 90 * DAY , 10_000 * DAY );
+	let reports = keeping.duration( "reports" , 30 * DAY , Duration::ZERO , 10_000 * DAY );
 	keeping.finish();
+	let asking = top.child( "asking" );
+	let asks_a_day = asking.number( "a_day" , 10 , 1 , 1000 );
+	let asks_a_day = usize::try_from( asks_a_day ).unwrap_or( usize::MAX );
+	asking.finish();
 	let backups = read_backups( &top.child( "backups" ) );
 	let restore_test = read_restore_test( &top.child( "restore_test" ) );
 	let updating = read_updating( &top.child( "updating" ) );
@@ -729,6 +740,9 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		logs: log_limits ,
 		locks_last ,
 		retry_keys ,
+		asks_a_day ,
+		usage ,
+		reports ,
 		uploads ,
 		exports ,
 		removed ,

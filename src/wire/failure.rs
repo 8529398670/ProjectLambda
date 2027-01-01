@@ -628,6 +628,24 @@ impl Failure {
 		failure
 	}
 
+	/// For a change while the owner lets everybody only read. Nothing was done.
+	#[ must_use ]
+	pub fn read_only_now( wait: Duration ) -> Self {
+		let message = "The host is being worked on. You can read everything, and change things once it is done.";
+		let mut failure = Self::new( 503 , "read_only_now" , message );
+		failure.retry_after = Some( wait.as_secs() );
+		failure
+	}
+
+	/// For whoever comes while the owner has closed the host for a while. Nothing was done.
+	#[ must_use ]
+	pub fn closed_now( wait: Duration ) -> Self {
+		let message = "The host is closed for maintenance. It opens again by itself.";
+		let mut failure = Self::new( 503 , "closed_now" , message );
+		failure.retry_after = Some( wait.as_secs() );
+		failure
+	}
+
 	#[ must_use ]
 	pub fn out_of_space() -> Self {
 		Self::new( 507 , "out_of_space" , "The host has no room left to save this." )

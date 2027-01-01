@@ -33,7 +33,7 @@ const FILES_PREFIX: &str = "/_host/files/";
 pub const WORKER_PATH: &str = "/_host/worker.js";
 
 /// The shell's own addresses under /_host/.
-pub const SHELL_PAGES: [ &str; 26 ] = [
+pub const SHELL_PAGES: [ &str; 28 ] = [
 	"/_host/allow" ,
 	"/_host/services" ,
 	"/_host/sites" ,
@@ -57,6 +57,8 @@ pub const SHELL_PAGES: [ &str; 26 ] = [
 	"/_host/security" ,
 	"/_host/backups" ,
 	"/_host/activity" ,
+	"/_host/notes" ,
+	"/_host/reports" ,
 	"/_host/look" ,
 	"/_host/notices" ,
 	"/_host/home-screen" ,

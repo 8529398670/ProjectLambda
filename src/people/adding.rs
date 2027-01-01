@@ -11,7 +11,7 @@ use super::{ Account , People , SignedText , read_person };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::owner;
-use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , Tx };
+use crate::store::{ ACCOUNT_PUBLIC , ACCOUNTS , Tx , WriteTx };
 use crate::wire::{ Call , Failure , Input };
 
 impl People {
@@ -26,28 +26,57 @@ impl People {
 		let name = self.database.update( |tx| {
 			still_signed_in( tx , from.session )?;
 			let known = self.member_to_see( tx , from.person , input )?.account;
-			let person = read_person( tx , known.person )?;
-			if person.owner || person.service {
-				let problem =
-					"Only somebody with an account of their own can be added like this.";
-				return Err( Failure::not_possible( problem ).into() );
-			}
-			if accounts_of( tx , known.person )?.iter().any( |( _ , one )| one.instance == instance.id )
-			{
-				return Err( Failure::not_possible( "This person is there already." ).into() );
-			}
-			let by = accounts_of( tx , from.person )?.into_iter().next().map( |( id , _ )| id );
-			let new = Account {
-				made: Some( ( self.now )() ) ,
-				invited_by: by ,
-				..Account::new( known.person , instance.id , person.name.clone() , role.to_string() )
-			};
-			tx.put( ACCOUNTS , id.as_bytes() , &new )?;
-			self.tell_help( tx , known.person , from.person , "placed" )?;
-			Ok( person.name )
+			let name = self.place(
+				tx ,
+				id ,
+				known.person ,
+				( instance.id , &role.to_string() ) ,
+				from.person ,
+			)?;
+			Ok( name )
 		})?;
 		self.follow_pick()?;
 		Ok( Json::object( [ ( "id" , id.into() ) , ( "name" , name.into() ) ] ) )
+	}
+
+	/// Puts somebody who asked for it into an instance that the caller manages, as a user.
+	pub( crate ) fn place_who_asked( &self , call: &Call , person: Uuid , to: Uuid ) -> Result<Uuid> {
+		let ( from , id ) = ( call.signed_in()? , Uuid::random() );
+		self.database.update( |tx| {
+			still_signed_in( tx , from.session )?;
+			self.managing( tx , from.person , to )?;
+			self.place( tx , id , person , ( to , "user" ) , from.person ).map( drop )
+		})?;
+		self.follow_pick()?;
+		Ok( id )
+	}
+
+	/// Makes the account, and gives the name of the person.
+	fn place(
+		&self ,
+		tx: &WriteTx ,
+		id: Uuid ,
+		person_id: Uuid ,
+		( instance , role ): ( Uuid , &str ) ,
+		by: Uuid ,
+	) -> Result<String> {
+		let person = read_person( tx , person_id )?;
+		if person.owner || person.service {
+			let problem = "Only somebody with an account of their own can be added like this.";
+			return Err( Failure::not_possible( problem ).into() );
+		}
+		if accounts_of( tx , person_id )?.iter().any( |( _ , one )| one.instance == instance ) {
+			return Err( Failure::not_possible( "This person is there already." ).into() );
+		}
+		let by_account = accounts_of( tx , by )?.into_iter().next().map( |( id , _ )| id );
+		let new = Account {
+			made: Some( ( self.now )() ) ,
+			invited_by: by_account ,
+			..Account::new( person_id , instance , person.name.clone() , role.to_owned() )
+		};
+		tx.put( ACCOUNTS , id.as_bytes() , &new )?;
+		self.tell_help( tx , person_id , by , "placed" )?;
+		Ok( person.name )
 	}
 
 	/// Saves the first keys of an account of the caller that was made without any.

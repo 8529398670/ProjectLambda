@@ -563,6 +563,7 @@ impl Incoming {
 		if Self::is_over( known ) {
 			return Err( Failure::not_found( "There is no such webhook." ).into() );
 		}
+		self.schedules.parts().people.check_from_outside()?;
 		jobs.check_room( known.hook.account )?;
 		// Whoever knows an address does not get the whole line, also if it is one of the owner.
 		if jobs.going( known.id ) >= MOST_GOING {
@@ -596,6 +597,7 @@ impl Incoming {
 		if Self::is_over( known ) {
 			return Err( Failure::not_found( "There is no such webhook." ).into() );
 		}
+		self.schedules.parts().people.check_from_outside()?;
 		if let Err( error ) = known.instance.database.update( |tx| Self::note( tx , known.id ) ) {
 			log!( "[error] when a webhook came is not saved: {error:#}" );
 		}

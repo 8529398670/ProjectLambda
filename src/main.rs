@@ -20,6 +20,7 @@ use projectlambda::activity::By;
 use projectlambda::alerts::{ Alerts , Curl };
 use projectlambda::api_keys::ApiKeys;
 use projectlambda::apps::Apps;
+use projectlambda::asking::Asking;
 use projectlambda::attached::{ self , Attached };
 use projectlambda::backup::keys::Saved;
 use projectlambda::backup::{ Backups , Next };
@@ -42,12 +43,14 @@ use projectlambda::locks::{ LockVerbs , MOST_WAITING };
 use projectlambda::logs::Logs;
 use projectlambda::manage::Manage;
 use projectlambda::mcp::Mcp;
+use projectlambda::notes::Notes;
 use projectlambda::notices::{ self , Notices , Told };
 use projectlambda::outside::{ Home , MOST_LOOKUPS , Outside };
 use projectlambda::packed::{ Made , Pack };
 use projectlambda::people::{ self , People };
 use projectlambda::pieces::{ PieceKind , Pieces };
 use projectlambda::releases::{ self , Engine , Host , Images };
+use projectlambda::reports::Reports;
 use projectlambda::restore::{ self , Order , Part };
 use projectlambda::retries::{ self , Retries };
 use projectlambda::runner::{ FirecrackerRunner , ProcessRunner , Runner };
@@ -57,6 +60,7 @@ use projectlambda::services::{ self , Services };
 use projectlambda::sites::{ self , Sites };
 use projectlambda::store::Database;
 use projectlambda::update::{ Door , Update };
+use projectlambda::usage::Usage;
 use projectlambda::web::{
 	Files , ForLambdas , OWN_FILES , Server , THREADS , check_health , own_texts , script_library ,
 	serve_lambdas ,
@@ -112,6 +116,7 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "owner-link" , with @ .. ] => owner_link( with ) ,
 		[ "invite" , instance ] => invite( instance , None ) ,
 		[ "invite" , instance , "--role" , role ] => invite( instance , Some( role ) ) ,
+		[ "maintenance" , "end" ] => end_maintenance( out ) ,
 		[ "start-over" ] => start_over( false , out ) ,
 		[ "start-over" , "--back" ] => start_over( true , out ) ,
 		#[ cfg( feature = "portal" ) ]
@@ -187,6 +192,7 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                the next owner-link leads to new ones; docs that only the old ones
                                open go to the trash; --back undoes it within 30 days, if the
                                recovery key turned up; the host has to be running
+  host maintenance end         end the planned maintenance, or call it off; the host has to be running
   host new-secret-key          give the host another secret.key, if someone may have seen it; the
                                host must not be running, so use docker/host.sh new-secret-key
   host add-app <file>          add an app, or replace the one with the same slug; - reads it from
@@ -619,6 +625,16 @@ fn invite( instance: &str , role: Option<&str> ) -> Result<()> {
 	Ok( () )
 }
 
+fn end_maintenance( out: &mut dyn Write ) -> Result<()> {
+	let was_there = control::end_maintenance( &config::load()?.0.control_dir )?;
+	let said = if was_there {
+		"The maintenance is over"
+	} else {
+		"There was no maintenance, now or planned"
+	};
+	Ok( writeln!( out , "{said}" )? )
+}
+
 fn start_over( is_back: bool , out: &mut dyn Write ) -> Result<()> {
 	control::start_over( &config::load()?.0.control_dir , is_back )?;
 	let next = if is_back {
@@ -957,6 +973,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		door: Arc::clone( &door ) ,
 		note_size: settings.note_size ,
 		longest: settings.longest_job ,
+		private_wait: settings.updating.private_jobs ,
 		space: space.clone() ,
 	};
 	let jobs =
@@ -992,6 +1009,13 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	let live =
 		Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , jobs.stopping() );
 	live.register( &mut registry );
+	let notes = Notes { people: Arc::clone( &people ) , live: Arc::clone( &live ) };
+	let usage = Usage::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.usage );
+	usage.register( &mut registry );
+	let reports = Reports::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.reports );
+	reports.register( &mut registry );
+	let asking = Asking::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.asks_a_day );
+	asking.register( &mut registry );
 	let notices = Notices::new( notices::Parts {
 		people: Arc::clone( &people ) ,
 		apps: Arc::clone( &apps ) ,
@@ -1167,6 +1191,13 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 					Err( problem ) => Json::object( [ ( "problem" , problem.into() ) ] ) ,
 				})
 			}
+			Command::EndMaintenance => {
+				let was_there = link_maker.end_maintenance()?;
+				if was_there {
+					note( "maintenance.end" , "" )?;
+				}
+				Ok( Json::object( [ ( "was_there" , was_there.into() ) ] ) )
+			}
 			Command::StartOver { is_back } => {
 				let problem = starter.start_over( is_back )?.err().map( str::to_owned );
 				if problem.is_none() {
@@ -1316,12 +1347,17 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			// Two hosts at once would both tell the same.
 			let door = Arc::clone( &door );
 			telling = Some( {
-				let [ here , there , at_times , sending ] = [ (); 4 ].map( |()| Arc::clone( &door ) );
+				let [ here , there , at_times , sending , noting , letting ] =
+					[ (); 6 ].map( |()| Arc::clone( &door ) );
 				(
 					notices.start( move || !here.is_closed() )? ,
 					told.start( move || !there.is_closed() )? ,
 					schedules.start( move || !at_times.is_closed() )? ,
 					webhooks.start( move || !sending.is_closed() )? ,
+					notes.start( move || !noting.is_closed() )? ,
+					asking.start( move || !letting.is_closed() )? ,
+					usage.start()? ,
+					reports.start()? ,
 				)
 			});
 			let look = move || {

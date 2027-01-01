@@ -145,6 +145,7 @@ const Live = {
 			left: () => this.left( page , event ),
 			missed: () => Frame.tell( { event: "missed" } ),
 			notices: () => Bell.ask(),
+			notes: () => Bell.ask(),
 		}[ event.kind ];
 		if ( event.kind === "open" ) this.id = this.last = event.id;
 		this.running = this.running.then( () => page === this.page && work?.() ).catch( ( error ) => console.error( error ) );
@@ -154,6 +155,9 @@ const Live = {
 		// What changed between the first look of the page and now is in no event.
 		const unknown = Object.keys( at ).filter( ( name ) => !Object.hasOwn( page.at , name ) );
 		page.at = { ...at };
+		// Nor is what the person was told during a break, such as that maintenance is over.
+		if ( page.wasHeard ) Bell.ask();
+		page.wasHeard = true;
 		for ( const wake of this.waiting.splice( 0 ) ) wake();
 		for ( const collection of unknown ) this.tell( page , { event: "fresh" , collection , all: true , ids: [] } );
 		for ( const place of [ ...this.places.values() ] ) {

@@ -20,6 +20,8 @@
       "restored": null,
       "csrf": "*",
       "only_app": null,
+      "notes": [],
+      "maintenance": null,
       "look": {
         "theme": "",
         "themes": [],

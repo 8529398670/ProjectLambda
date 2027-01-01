@@ -18,6 +18,8 @@ const Manage = {
 		"/_host/usage": () => Usage,
 		"/_host/backups": () => BackupList,
 		"/_host/activity": () => ActivityList,
+		"/_host/notes": () => NoteList,
+		"/_host/reports": () => ReportList,
 		"/_host/look": () => Look,
 		"/_host/trash": () => Trash,
 		"/_host/notices": () => Bell,
@@ -185,8 +187,7 @@ const Attention = {
 	},
 
 	async show() {
-		const { host , people } = await this.ask();
-		if ( !host && !people.manages ) throw new HostError( 403 , { code: "not_allowed" , message: Text.get( "nothing.body" ) , source: "browser" } );
+		const { host , people , asks } = await this.ask();
 		const { items , later } = host ?? { items: [] , later: 0 };
 		const rows = items.filter( ( { kind } ) => Object.hasOwn( this.KINDS , kind ) ).map( ( { kind , name , reason } ) => {
 			const [ text , path ] = this.KINDS[ kind ];
@@ -197,6 +198,7 @@ const Attention = {
 			return Build.row( { icon: "exclamation-circle" , name: Text.get( text , { name } ) , details: [ Build.sentence( reason ) ] , buttons: [ open , this.later( kind , name ) ] } );
 		});
 		rows.push( ...people.items.map( ( one ) => this.ofPeople( one ) ) );
+		rows.unshift( ...asks.map( ( one ) => Asking.row( one ) ) );
 		return [ Build.card( "" , Build.rows( rows , Text.get( "attention.nothing" ) ) , later > 0 && Build.line( Text.get( "attention.put_off" , { count: later } ) , "small text-body-secondary mt-3" ) ) ];
 	},
 
@@ -209,14 +211,15 @@ const Attention = {
 	},
 
 	// ask gets what needs the person: `host` only for the owner, and `people` for everybody, because
-	// it also says what concerns only them.
+	// it also says what concerns only them. `asks` has those who want to be let in, which can be for
+	// anybody who can share a doc.
 	async ask() {
-		const people = await Transport.send( "attention.mine" );
+		const [ people , { items: asks } ] = await Promise.all( [ Transport.send( "attention.mine" ) , Transport.send( "asking.list" ) ] );
 		const host = people.is_owner ? await Transport.send( "attention.list" ) : null;
 		this.isOwner = people.is_owner;
 		Notices.show( people );
-		if ( host || people.manages ) this.count( people.items.length + ( host?.items.length ?? 0 ) ); else this.hide();
-		return { host , people };
+		this.count( asks.length + people.items.length + ( host?.items.length ?? 0 ) , Boolean( host ) || people.manages );
+		return { host , people , asks };
 	},
 
 	// later puts one off. It is back sooner if it gets worse.
@@ -232,7 +235,8 @@ const Attention = {
 		return Build.make( "host-menu" , "" , press , times );
 	},
 
-	count( count ) {
+	// count shows the number, and the settings to whoever has some.
+	count( count , manages ) {
 		this.asked = performance.now();
 		for ( const id of [ "bar-attention" , "bar-count" ] ) document.getElementById( id ).hidden = count === 0;
 		document.getElementById( "bar-count" ).textContent = count;
@@ -242,12 +246,8 @@ const Attention = {
 		// An admin who is not the owner has only the People screen.
 		document.getElementById( "manage-nav" ).hidden = !this.isOwner;
 		const settings = document.getElementById( "bar-manage" );
-		settings.hidden = false;
+		settings.hidden = !manages;
 		settings.pathname = this.isOwner ? "/_host/apps" : "/_host/people";
-	},
-
-	hide() {
-		for ( const id of [ "bar-attention" , "bar-count" , "bar-manage" , "manage-nav" ] ) document.getElementById( id ).hidden = true;
 	},
 
 	// look asks for the number. Whoever has nothing to manage gets none, and sees no settings.

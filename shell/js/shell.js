@@ -49,6 +49,8 @@ const Shell = {
 		Bell.start();
 		HomeScreen.start();
 		SharingPanel.start();
+		Maintenance.start();
+		Reports.start();
 		Shortcuts.start();
 		addEventListener( "hashchange" , () => this.beginAnew() );
 		addEventListener( "popstate" , () => this.arrive() );
@@ -137,6 +139,7 @@ const Shell = {
 		if ( isLate() ) return;
 		Page.close();
 		Waiting.leave();
+		Notices.put( "asking" , "" );
 		Second.forget();
 		Screen.clear();
 		this.path = location.pathname;
@@ -278,9 +281,13 @@ const Shell = {
 		} catch ( error ) {
 			if ( isLate() ) return;
 			if ( error instanceof HostError && Away.isAway && Away.isLost( error ) && !Away.isUpdating && await Store.lock() ) throw new HostError( 0 , { code: "not_kept" , message: Text.get( "errors.not_kept" ) , source: "browser" } );
+			if ( Maintenance.heard( error ) && Maintenance.isClosed ) {
+				Maintenance.show();
+				return Bell.ask();
+			}
 			if ( !( error instanceof HostError ) || !this.isRefusal( error.code ) ) throw error;
 			if ( error.code === "not_found" ) SavedPages.refused( path );
-			if ( await this.findOut( path , isLate ) ) Screen.show( "nothing" );
+			if ( await this.findOut( path , isLate ) ) Asking.show();
 			return;
 		}
 		if ( isLate() ) return;
@@ -337,6 +344,12 @@ const Shell = {
 		Shortcuts.take( me.look );
 		if ( !me.setup_done ) {
 			if ( path === "/_host/setup" ) await Setup.begin(); else location.replace( "/_host/setup" );
+			return false;
+		}
+		// What was kept is from before.
+		if ( !Away.isAway ) NotesBar.take( me );
+		if ( Maintenance.isClosed ) {
+			Maintenance.show();
 			return false;
 		}
 		if ( me.starts_over ) {

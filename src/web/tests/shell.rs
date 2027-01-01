@@ -277,6 +277,23 @@ fn the_shell_fits_together() {
 		"my_schedules.run" ,
 		"my_schedules.save" ,
 		"my_schedules.times" ,
+		"app_usage.list" ,
+		"app_usage.unused" ,
+		"asking.ask" ,
+		"asking.drop" ,
+		"asking.let_in" ,
+		"asking.list" ,
+		"errors.list" ,
+		"maintenance.end" ,
+		"notes.close" ,
+		"notes.list" ,
+		"notes.remove" ,
+		"notes.save" ,
+		"reports.answer" ,
+		"reports.list" ,
+		"reports.picture" ,
+		"reports.send" ,
+		"maintenance.plan" ,
 		"members.end_device" ,
 		"members.hand_over" ,
 		"members.left" ,
@@ -444,7 +461,9 @@ fn the_shell_fits_together() {
 		"groups.create" ,
 		"groups.leave" ,
 		"groups.members" ,
+		"page.ask_access" ,
 		"page.groups" ,
+		"page.report" ,
 		"page.share" ,
 		"page.waiting" ,
 	];
@@ -466,6 +485,14 @@ fn the_shell_fits_together() {
 	// What the host itself tells people.
 	let told = [
 		"added" ,
+		"asks" ,
+		"asks_doc" ,
+		"let_in" ,
+		"note" ,
+		"report" ,
+		"report_answer" ,
+		"report_closed" ,
+		"report_host" ,
 		"ends" ,
 		"group" ,
 		"invite_over" ,
@@ -493,7 +520,11 @@ fn the_shell_fits_together() {
 	];
 	said.extend( told.map( |kind| format!( "told.{kind}" ) ) );
 	let verbs_told = crate::manage::told_verbs().chain( crate::people::NOTED );
-	let verbs_told = verbs_told.chain( crate::api_keys::NOTED ).chain( crate::sites::NOTED );
+	let verbs_told = verbs_told
+		.chain( crate::api_keys::NOTED )
+		.chain( crate::sites::NOTED )
+		.chain( crate::asking::NOTED )
+		.chain( crate::reports::NOTED );
 	let commands = [
 		"add_app" ,
 		"add_repo" ,

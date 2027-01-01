@@ -25,7 +25,9 @@ use crate::notices::{ self , Notice , Thing };
 use crate::owner;
 use crate::services;
 use crate::store::{ ACCOUNTS , APP_RIGHTS , GONE_ACCOUNTS , LAST_OPENED , PEOPLE , Tx , WriteTx };
+use crate::usage;
 use crate::wire::{ Call , Failure , Input , Reach };
+use crate::{ asking , reports };
 
 /// How many days before an end date it is told.
 const SOON: i64 = 7;
@@ -266,6 +268,8 @@ impl People {
 				end_links_for( tx , person )?;
 				forget_all_ways( tx , person )?;
 				notices::forget_person( tx , person )?;
+				asking::forget_person( tx , person )?;
+				reports::forget_person( tx , person )?;
 			}
 			Ok( ( gone , is_last ) )
 		})?;
@@ -292,6 +296,8 @@ impl People {
 				end_links_for( tx , person )?;
 				forget_all_ways( tx , person )?;
 				notices::forget_person( tx , person )?;
+				asking::forget_person( tx , person )?;
+				reports::forget_person( tx , person )?;
 			}
 		}
 		Ok( () )
@@ -303,6 +309,7 @@ impl People {
 		tx.delete( ACCOUNTS , id.as_bytes() )?;
 		tx.delete_all( LAST_OPENED , id.as_bytes() )?;
 		api_keys::forget_account( tx , id )?;
+		usage::forget_account( tx , id )?;
 		services::forget_account( tx , id )?;
 		notices::forget_account( tx , account.person , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {

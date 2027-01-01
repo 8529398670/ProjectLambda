@@ -4,6 +4,7 @@ use std::collections::{ BTreeMap , BTreeSet };
 
 use super::{ App , Client , paths };
 use crate::clients::is_place;
+use crate::collections::Offline;
 use crate::config::clean_address;
 use crate::config::reader::{ Reader , Section };
 use crate::encryption::Uuid;
@@ -13,7 +14,9 @@ use crate::pieces::{ PieceKind , Pieces , full_name , read_collections };
 use crate::sites::Public;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 2 ] = [ "offline" , "links" ];
+/// How many other links an app can show, and how long one can be, in bytes.
+const MOST_LINKS: usize = 20;
+const LONGEST_LINK: usize = 2000;
 
 /// What a description can have, in characters.
 const LONGEST_DESCRIPTION: usize = 500;
@@ -57,9 +60,6 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
-	for ( key , _ ) in top.keys().filter( |( key , _ )| NOT_YET.contains( key ) ) {
-		top.wrong( key , "is not supported yet" );
-	}
 
 	let name = names::clean( &top.text( "name" , "" ) ).unwrap_or_else( || {
 		top.wrong( "name" , "must be a name of at most 80 characters" );
@@ -81,6 +81,8 @@ pub( super ) fn parse( text: &str , known: &Known<'_> ) -> Result<( App , Vec<Pr
 			"a text of 1 to 500 characters" ,
 		) ,
 		listed: top.flag( "listed" , true ) ,
+		links: read_links( &top ) ,
+		offline: Offline::read( &top , "offline" , Offline::Edit ) ,
 		instances: read_instances( &top , known.instances ) ,
 		pages: read_pages( &top , known ) ,
 		lambdas: read_lambdas( &top , known ) ,
@@ -203,6 +205,36 @@ fn read_lambdas( top: &Section , known: &Known<'_> ) -> Vec<Uuid> {
 			Ok( lambda ) => found.push( lambda ) ,
 			Err( message ) => top.reader().add( Problem { line , message } ) ,
 		}
+	}
+	found
+}
+
+/// Reads the other links to show with the app, by their names.
+fn read_links( top: &Section ) -> Vec<( String , String )> {
+	let section = top.child( "links" );
+	let mut found = Vec::new();
+	for ( name , _ ) in section.keys() {
+		let address = section.text( name , "" );
+		let is_web = [ "https://" , "http://" ].iter().any( |start| {
+			address
+				.strip_prefix( start )
+				.is_some_and( |rest| !rest.is_empty() && !rest.starts_with( '/' ) )
+		});
+		// One of the host itself, such as another app.
+		let is_here = address.starts_with( '/' ) && !address.starts_with( "//" );
+		if names::clean( name ).as_deref() != Some( name ) {
+			section.wrong( name , "is not a name of at most 80 characters" );
+		}
+		if !( is_web || is_here )
+			|| address.len() > LONGEST_LINK
+			|| !address.bytes().all( |byte| byte.is_ascii_graphic() && byte != b'\\' )
+		{
+			section.wrong( name , "must be an address such as https://example.com/board or /todo" );
+		}
+		found.push( ( name.to_owned() , address ) );
+	}
+	if found.len() > MOST_LINKS {
+		top.wrong( "links" , &format!( "can have {MOST_LINKS} links at most" ) );
 	}
 	found
 }

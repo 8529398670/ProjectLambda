@@ -25,7 +25,7 @@ test( "an app is changed in a form and as text" , async ( { owner } ) => {
 	await expect( text ).toHaveValue( /listed: false/ );
 	await text.fill( ( await text.inputValue() ) + "description: From the text\noffline: 1\n" );
 	await button( owner , "Save" ).click();
-	await expect( body( owner ).locator( ".alert-danger" ) ).toContainText( "offline is not supported yet" );
+	await expect( body( owner ).locator( ".alert-danger" ) ).toContainText( "offline must be edit, read or off" );
 	await text.fill( ( await text.inputValue() ).replace( "offline: 1\n" , "" ) );
 	await tab( owner , "Form" ).click();
 	await expect( owner.getByLabel( "Description" ) ).toHaveValue( "From the text" );

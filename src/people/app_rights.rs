@@ -236,6 +236,54 @@ impl People {
 		self.end_lost( instance )
 	}
 
+	/// Opens an app to an account, or to a group that the account is in, and changes nothing else.
+	pub( crate ) fn open_app_to(
+		&self ,
+		call: &Call ,
+		app: Uuid ,
+		member: &Member ,
+		group: Option<Uuid> ,
+	) -> Result<()> {
+		let from = call.signed_in()?;
+		if let Some( group ) = group
+			&& !self.groups_with( member )?.iter().any( |( id , _ )| *id == group )
+		{
+			return Err( Failure::bad_input( "group" , "They are not in this group." ).into() );
+		}
+		self.database.update( |tx| {
+			still_signed_in( tx , from.session )?;
+			self.managing( tx , from.person , member.instance )?;
+			let Some( group ) = group else {
+				let now = Allowed::read( tx , app , member.instance , member.id )?;
+				return now.changed( true ).save( tx , app , member.instance , member.id );
+			};
+			let mut rights = rights_of( tx , app , member.instance )?;
+			// Somebody who is switched off stays out through any group.
+			rights.off.remove( &member.id );
+			if rights.is_limited {
+				rights.groups.insert( group );
+			}
+			let place = place_of( app , member.instance );
+			if rights == Rights::default() {
+				tx.delete( APP_RIGHTS , &place )
+			} else {
+				tx.put( APP_RIGHTS , &place , &rights )
+			}
+		})
+	}
+
+	/// The groups that somebody is in, with their names.
+	pub( crate ) fn groups_with( &self , member: &Member ) -> Result<Vec<( Uuid , String )>> {
+		let mut found = self.groups_in( member.instance )?;
+		let mut is_in = Vec::new();
+		for ( id , _ ) in &found {
+			is_in.push( self.is_in( member.instance , member.id , &BTreeSet::from( [ *id ] ) )? );
+		}
+		let mut is_in = is_in.into_iter();
+		found.retain( |_| is_in.next().unwrap_or_default() );
+		Ok( found )
+	}
+
 	/// Limits an app in a new instance if it is limited in the one that was copied. Nobody is in the
 	/// new one yet, so there it is for admins until they choose somebody.
 	pub( crate ) fn limit_like( &self , app: Uuid , from: Uuid , to: Uuid ) -> Result<()> {

@@ -57,6 +57,8 @@ struct Inner {
 	is_told: bool ,
 	/// How many notifications the person has not read, if that is news.
 	unread: Option<u64> ,
+	/// Whether there are other announcements.
+	has_notes: bool ,
 }
 
 impl Inner {
@@ -105,6 +107,7 @@ impl Tab {
 			sent: ( Instant::now() , 0 ) ,
 			is_told: false ,
 			unread: None ,
+			has_notes: false ,
 		};
 		let ( notify , is_over ) = ( Notify::new() , AtomicBool::new( false ) );
 		Self { id: Uuid::random() , reach , instance , inner: Mutex::new( inner ) , notify , is_over }
@@ -152,6 +155,11 @@ impl Tab {
 
 	pub fn tell_unread( &self , unread: u64 ) {
 		self.lock().unread = Some( unread );
+		self.wake();
+	}
+
+	pub fn tell_notes( &self ) {
+		self.lock().has_notes = true;
 		self.wake();
 	}
 
@@ -369,6 +377,9 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 		let event = [ ( "kind" , "notices".into() ) , ( "unread" , unread.into() ) ];
 		events.push( Json::object( event ).to_string() );
 	}
+	if std::mem::take( &mut inner.has_notes ) {
+		events.push( r#"{"kind":"notes"}"#.to_owned() );
+	}
 	if std::mem::take( &mut inner.has_missed ) {
 		events.push( r#"{"kind":"missed"}"#.to_owned() );
 	}
@@ -396,6 +407,7 @@ mod tests {
 			sent: ( Instant::now() , 0 ) ,
 			is_told: true ,
 			unread: None ,
+			has_notes: false ,
 		};
 		let place = Uuid::random();
 		for _ in 0..1000 {

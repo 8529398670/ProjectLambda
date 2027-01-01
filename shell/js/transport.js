@@ -48,6 +48,7 @@ const Transport = {
 		}
 		const envelope = await Connection.send( request , body , beside );
 		Away.heard( envelope );
+		Reports.heard( envelope );
 		return envelope;
 	},
 

@@ -157,7 +157,10 @@ impl Apps {
 			( "me" , Json::object( Member::visitor( instance.id , id ).fields() ) ) ,
 			( "accounts" , Json::List( Vec::new() ) ) ,
 			( "look" , self.people.look_of( id , Some( app.id ) )? ) ,
-			( "collections" , collections_of( &collections , &instance , ( id , Role::Viewer ) )? ) ,
+			(
+				"collections" ,
+				collections_of( &collections , &instance , ( id , Role::Viewer ) , app.offline )? ,
+			) ,
 			( "repo" , "".into() ) ,
 			( "lambdas" , Json::List( Vec::new() ) ) ,
 			( "link" , Json::object( link ) ) ,

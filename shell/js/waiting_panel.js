@@ -32,7 +32,7 @@ const WaitingPanel = {
 		const all = Waiting.all();
 		const asks = all.filter( ( { state } ) => state !== "waiting" ).length;
 		clearTimeout( this.timer );
-		if ( Away.isAway || all.length === 0 ) this.waitsSince = 0; else this.waitsSince ||= Date.now();
+		if ( Waiting.isHeld || all.length === 0 ) this.waitsSince = 0; else this.waitsSince ||= Date.now();
 		const left = Away.isAway ? Away.since + ( Away.isUpdating ? Updating.QUIET : this.QUIET ) - Date.now() : this.waitsSince > 0 ? this.waitsSince + this.SLOW - Date.now() : 0;
 		if ( left > 0 ) this.timer = setTimeout( () => this.show() , left );
 		const isAway = Away.isAway && left <= 0 && ( all.length > 0 || Boolean( page ) && !page.link );
@@ -46,6 +46,7 @@ const WaitingPanel = {
 	// lateText is for what waits though the host is there. A host that never takes it is not to
 	// go unnoticed.
 	lateText( all , left ) {
+		if ( Maintenance.isOn && all.length > 0 ) return Text.get( "waiting.maintenance" , { count: all.length } );
 		if ( this.waitsSince === 0 || left > 0 ) return "";
 		const why = all.map( ( entry ) => Waiting.held.get( Waiting.placeOf( entry ) ) ).find( Boolean );
 		return why ? Text.get( "waiting.late_why" , { count: all.length , reason: Screen.sayingOf( why ) } ) : Text.get( "waiting.late" , { count: all.length } );
@@ -59,12 +60,12 @@ const WaitingPanel = {
 		const all = Waiting.all();
 		const list = document.getElementById( "waiting-list" );
 		// Whoever has the focus in it would lose it.
-		const what = JSON.stringify( [ Away.isAway , all.map( ( { once , state , questions } ) => [ once , state , questions.map( ( { theirs } ) => theirs ?? null ) ] ) ] );
+		const what = JSON.stringify( [ Waiting.isHeld , all.map( ( { once , state , questions } ) => [ once , state , questions.map( ( { theirs } ) => theirs ?? null ) ] ) ] );
 		if ( list.dataset.shown === what && list.childElementCount > 0 ) return;
 		list.dataset.shown = what;
 		// Safari deletes what a site keeps after a week without use, but not for the home screen.
 		const home = all.length > 0 && navigator.standalone === false ? [ Build.line( Text.get( "waiting.home_screen" ) , "mb-3" ) ] : [];
-		list.replaceChildren( Build.line( Text.get( Away.isAway ? "waiting.help_away" : "waiting.help" ) , "mb-3" ) , ...home , Build.rows( all.map( ( entry ) => this.one( entry ) ) , Text.get( "waiting.empty" ) ) );
+		list.replaceChildren( Build.line( Text.get( Away.isAway ? "waiting.help_away" : Maintenance.isOn ? "waiting.help_maintenance" : "waiting.help" ) , "mb-3" ) , ...home , Build.rows( all.map( ( entry ) => this.one( entry ) ) , Text.get( "waiting.empty" ) ) );
 	},
 
 	button( text , work , look ) {

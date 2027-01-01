@@ -121,6 +121,7 @@ impl Notices {
 				}
 			}
 		}
+		let [ notes , maintenance ] = self.parts.people.notes_for( person )?;
 		self.database().view( |tx| {
 			let choices = choices_of( tx , person )?;
 			// They are asked once, when an app has something for them and nothing brings it.
@@ -131,6 +132,8 @@ impl Notices {
 			Ok( Json::object( [
 				( "unread" , Self::unread_at( call , tx , person )?.into() ) ,
 				( "asks" , asks.into() ) ,
+				notes ,
+				maintenance ,
 				( "tells_names" , choices.tells_names.into() ) ,
 			]))
 		})

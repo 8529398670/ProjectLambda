@@ -138,8 +138,9 @@ fn every_key_is_explained() {
 	let keys = fs::read_to_string( skill().join( "references/config.md" ) ).unwrap();
 	let ( pieces , apps ) = keys.split_once( "## `setup/" ).unwrap();
 	let not_yet = |text: &str| {
-		let list = text.split_once( "const NOT_YET" ).unwrap().1.split_once( "];" ).unwrap().0;
-		all( r#""([a-z_]+)""# , list )
+		// Only some have such a list.
+		let list = text.split_once( "const NOT_YET" ).and_then( |( _ , rest )| rest.split_once( "];" ) );
+		list.map_or_else( BTreeSet::new , |( list , _ )| all( r#""([a-z_]+)""# , list ) )
 	};
 	for ( name , code , text ) in [ ( "a piece" , PIECE_KEYS , pieces ) , ( "an app" , APP_KEYS , apps ) ] {
 		let code = code.split( "#[ cfg( test ) ]" ).next().unwrap();
@@ -147,7 +148,7 @@ fn every_key_is_explained() {
 			r#"top\s*\.(?:text|flag|number|size|duration|list|child|node|line)\(\s*"([a-z_]+)""# ,
 			code ,
 		);
-		known.extend( all( r#"read_look\(\s*&top ,\s*"([a-z_]+)""# , code ) );
+		known.extend( all( r#"(?:read_look|Offline::read)\(\s*&top ,\s*"([a-z_]+)""# , code ) );
 		if code.contains( "top.list( SHARED )" ) {
 			known.insert( "shared".to_owned() );
 		}

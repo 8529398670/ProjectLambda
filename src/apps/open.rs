@@ -11,7 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use super::{ App , Apps , Client , Reached , paths };
 use crate::backup::{ FromBackup , restored };
 use crate::clients::is_from;
-use crate::collections::{ Collection , Encryption };
+use crate::collections::{ Collection , Encryption , Offline };
 use crate::docs::may_add;
 use crate::docs::paths::Path;
 use crate::encryption::Uuid;
@@ -39,7 +39,9 @@ pub( super ) fn collections_of(
 	collections: &BTreeMap<String , Access> ,
 	instance: &Instance ,
 	( account , role ): ( Uuid , Role ) ,
+	offline: Offline ,
 ) -> Result<Json> {
+	let offline = offline.min( instance.offline().mode );
 	let shown = instance.database.view( |tx| {
 		let mut shown = Vec::new();
 		for ( name , access ) in collections {
@@ -73,7 +75,7 @@ pub( super ) fn collections_of(
 				( "others_can" , found.sharing.others_can.map( Can::as_str ).into() ) ,
 				( "group" , group.into() ) ,
 				( "can_add" , can_add.into() ) ,
-				( "offline" , found.offline.min( instance.offline().mode ).as_str().into() ) ,
+				( "offline" , found.offline.min( offline ).as_str().into() ) ,
 				( "clash" , found.clash.as_str().into() ) ,
 				( "name_field" , found.keep.name_field.as_ref().map( ToString::to_string ).into() ) ,
 			]));
@@ -121,6 +123,7 @@ impl Apps {
 			let about = [
 				// As the page lists it, which can be a name from before a rename.
 				( "name" , name.as_str().into() ) ,
+				( "version" , lambda.version.into() ) ,
 				( "sign" , URL_SAFE_NO_PAD.encode( sign.as_bytes() ).into() ) ,
 				( "collections" , Json::Object( collections.collect() ) ) ,
 			];
@@ -324,6 +327,13 @@ impl Apps {
 				( "color" , app.color.clone().into() ) ,
 				( "description" , app.description.clone().into() ) ,
 			];
+			if !app.links.is_empty() {
+				let links = app.links.iter().map( |( name , address )| {
+					let ( name , address ) = ( name.as_str().into() , address.as_str().into() );
+					Json::object( [ ( "name" , name ) , ( "address" , address ) ] )
+				});
+				item.push( ( "links" , Json::List( links.collect() ) ) );
+			}
 			item.extend( self.way_in( person , &app )? );
 			items.push( Json::object( item ) );
 		}
@@ -400,6 +410,7 @@ impl Apps {
 			return Err( nowhere().into() );
 		}
 		self.people.note_opened( account , app.id )?;
+		self.people.counts().opened( &member , app.id , jiff::Timestamp::now() );
 		// Last, because an answer that fails takes no cookie along.
 		self.people.renew( call )?;
 		let mut base =
@@ -448,6 +459,7 @@ impl Apps {
 					&page.collections ,
 					&instance ,
 					( account , self.people.role_of( account )? ) ,
+					app.offline ,
 				)? ,
 			) ,
 			( "offline" , instance.offline().to_json() ) ,
@@ -504,7 +516,9 @@ impl Apps {
 			..Reach::of_host( instance.id , account )
 		};
 		let ( key , ends ) = self.people.new_page_key( session , reach );
-		let shown = self.by_id( app ).map( |app| {
+		let app = self.by_id( app );
+		let shown_offline = app.as_ref().map_or( Offline::Edit , |app| app.offline );
+		let shown = app.map( |app| {
 			Json::object( [
 				( "name" , app.name.as_str().into() ) ,
 				( "slug" , app.slug.as_str().into() ) ,
@@ -522,6 +536,7 @@ impl Apps {
 					collections ,
 					instance ,
 					( account , self.people.role_of( account )? ) ,
+					shown_offline ,
 				)? ,
 			) ,
 			( "lambdas" , Json::List( Vec::new() ) ) ,

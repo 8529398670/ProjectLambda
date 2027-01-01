@@ -4,6 +4,7 @@ mod access;
 mod accounts;
 mod apart;
 mod api_keys;
+mod asking;
 mod backups;
 mod begun;
 mod chains;
@@ -22,6 +23,7 @@ mod instances;
 mod jobs;
 mod lambdas;
 mod line;
+mod maintenance;
 mod manage;
 mod mcp;
 mod meddled;
@@ -34,6 +36,7 @@ mod pages;
 mod portal;
 mod public;
 mod releases;
+mod reports;
 mod reseal;
 mod restoring;
 mod rights;
@@ -47,6 +50,7 @@ mod sites;
 mod skill;
 mod standing;
 mod updating;
+mod usage;
 
 use std::collections::{ HashMap , HashSet };
 use std::future::pending;
@@ -71,6 +75,7 @@ use crate::alerts::Alerts;
 use crate::alerts::tests::Phone;
 use crate::api_keys::ApiKeys;
 use crate::apps::Apps;
+use crate::asking::Asking;
 use crate::attached::{ self , Attached };
 use crate::backup::Backups;
 use crate::clients::Clients;
@@ -98,6 +103,7 @@ use crate::people::{ self , People };
 use crate::pieces::tests::import;
 use crate::pieces::{ PieceKind , Pieces };
 use crate::releases::{ self as engine , Engine , Images , kept };
+use crate::reports::Reports;
 use crate::retries::{ self , Retries };
 use crate::runner::{ FirecrackerRunner , ProcessRunner , Runner };
 use crate::sandboxes::Sandboxes;
@@ -109,6 +115,7 @@ use crate::store::{
 	FILES_OF_DOC , TO_DELETE , WriteTx ,
 };
 use crate::update::{ Door , Update };
+use crate::usage::Usage;
 use crate::wire::{
 	Access , Caller , Callers , Came , Dispatcher , Failure , Kind , Limits , Reach , Registry , SignedIn ,
 	Site , Verb ,
@@ -215,6 +222,21 @@ impl Callers for TestCallers {
 		if self.pretends { None } else { self.people.take_shell_request( signed_in ) }
 	}
 
+	fn ended( &self , id: Uuid , caller: &Caller , failure: Option<&Failure> ) {
+		if !self.pretends {
+			Callers::ended( &*self.people , id , caller , failure );
+		}
+	}
+
+	fn check_maintenance( &self , caller: &Caller , verb: &Verb ) -> anyhow::Result<()> {
+		// The accounts of its own keys are not saved.
+		if self.pretends {
+			Ok( () )
+		} else {
+			Callers::check_maintenance( &*self.people , caller , verb )
+		}
+	}
+
 	fn check_second( &self , _: &SignedIn , _: &str ) -> anyhow::Result<()> {
 		Ok( () )
 	}
@@ -290,6 +312,9 @@ struct Host {
 	/// They do something only when a test says so.
 	notices: Arc<Notices> ,
 	told: Told ,
+	live: Arc<Live> ,
+	asking: Arc<Asking> ,
+	reports: Arc<Reports> ,
 	postman: Postman ,
 	#[ cfg( feature = "portal" ) ]
 	portal: Arc<crate::portal::Portal> ,
@@ -497,6 +522,7 @@ impl Host {
 			door: Arc::clone( &door ) ,
 			note_size: settings.note_size ,
 			longest: settings.longest_job ,
+			private_wait: settings.updating.private_jobs ,
 			space: space.clone() ,
 		};
 		let jobs = Jobs::open(
@@ -509,8 +535,15 @@ impl Host {
 		jobs.register( &mut registry );
 		let ends = jobs.stopping();
 		let live = Live::new( Arc::clone( &docs ) , Arc::clone( &people ) , settings.messages , ends );
+		let own_live = Arc::clone( &live );
 		live.register( &mut registry );
 		let postman = Postman::default();
+		let usage = Usage::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.usage );
+		usage.register( &mut registry );
+		let reports = Reports::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.reports );
+		reports.register( &mut registry );
+		let asking = Asking::new( Arc::clone( &people ) , Arc::clone( &apps ) , settings.asks_a_day );
+		asking.register( &mut registry );
 		let notices = Notices::new( notice_parts::Parts {
 			people: Arc::clone( &people ) ,
 			apps: Arc::clone( &apps ) ,
@@ -697,6 +730,9 @@ impl Host {
 			moving ,
 			notices ,
 			told ,
+			live: own_live ,
+			asking ,
+			reports ,
 			postman ,
 			#[ cfg( feature = "portal" ) ]
 			portal ,

@@ -1364,6 +1364,14 @@ told:
   left_behind: "{name} is gone from {instance}, and docs of theirs need somebody."
   service: "{name} does not take your sign-in any more. Connect it again."
   link: "{name} made a link that signs in as you. If you did not ask for it, look at your devices in My account."
+  note: "{text}"
+  asks: "{name} asks to open {app}. {message}"
+  asks_doc: "{name} asks to open something in {app} that you can share. {message}"
+  let_in: You can open now what you asked for.
+  report: "{name} reports a problem with {app}."
+  report_host: "{name} reports a problem."
+  report_answer: "{name} answered your report: {text}"
+  report_closed: "{name} closed your report. Thank you for it."
   list_waits: "Somebody in {instance} waits for you to open the host, so that they can read what is shared with them."
   own_storage_full: "Your storage in {instance} is nearly full."
   place_ended: "The time of {name} in {instance} is over since {day}."
@@ -1424,6 +1432,12 @@ activity:
   did_invites_cancel: Cancelled an invite
   did_invites_extend: Changed the end of an invite
   did_keys_confirm: Confirmed the keys of backups
+  did_maintenance_end: Ended the maintenance, or called it off
+  did_maintenance_plan: Planned maintenance
+  did_notes_remove: Removed an announcement
+  did_notes_save: Saved an announcement
+  did_asking_let_in: Let somebody in who had asked
+  did_reports_answer: Answered or closed a report
   did_members_end_device: Signed out a device of somebody
   did_members_hand_over: Passed on what somebody left
   did_members_make_link: Made a sign-in link for somebody
@@ -1887,6 +1901,8 @@ waiting:
   late: "Changes that are not saved yet: {count}"
   late_why: "Changes that are not saved yet: {count}. {reason}"
   help: These changes are not saved yet, or need an answer.
+  maintenance: "Kept here until the maintenance is over: {count}"
+  help_maintenance: These changes are kept in this browser. They are sent by themselves once the maintenance is over.
   help_away: These changes are kept in this browser. They are sent by themselves once the host can be reached.
   home_screen: Safari can delete what is kept here after a week without use. Add this page to the Home Screen, and it stays.
   empty: Everything is saved.
@@ -1934,7 +1950,136 @@ updating:
   body: This page opens by itself in a moment.
   line: The host is being updated. It goes on by itself in a moment.
 
+notes:
+  heading: Announcements
+  of: "Announcements in {instance}"
+  of_instance: "{instance}: {text}"
+  body: A line that everybody sees at the top of each screen, until they close it.
+  body_instance: A line that everybody in this instance sees at the top of each screen, until they close it.
+  none: There is no announcement.
+  add: Make an announcement
+  text: What it says
+  text_help: 500 characters at most. Another text shows it again to those who closed it.
+  starts: From
+  starts_help: Without a time it begins now.
+  ends: Until
+  ends_help: Without a time it stays until you remove it.
+  only: Only for these instances
+  only_some: "For {count} instances"
+  tells: Also send it as a notification
+  between: "From {starts} to {ends}"
+  since: "From {starts}"
+  is_shown: Shown now
+  is_not_shown: Not shown now
+
+maintenance:
+  heading: Maintenance
+  body: While you work on the host, everybody else can only read, or do nothing at all. It ends by itself.
+  mode: What others can do
+  mode_help: Apps that work without the host keep changes in the browser and send them afterwards.
+  read_only: Open and read everything
+  closed: Only sign in and see the notice
+  starts: It begins
+  starts_help: Without a time it begins now.
+  ends: It ends
+  ends_help: It can take 7 days at most. You can end it early or make it longer.
+  plan: Plan it
+  end: End it
+  ended: The maintenance is over.
+  planned_read_only: "Maintenance from {starts} to {ends}. You can read everything then, and change things afterwards."
+  planned_closed: "Maintenance from {starts} to {ends}. Nothing opens here then."
+  soon_read_only: "Maintenance begins soon, at {starts}. Until {ends} you can read everything and change nothing."
+  soon_closed: "Maintenance begins soon, at {starts}. Nothing opens here then until {ends}."
+  on_read_only: "Maintenance until {ends}. You can read everything. Apps that work without the host keep what you change, and the others save nothing."
+  on_owner: "Maintenance until {ends}. It is for everybody else, and you can do everything."
+  closed_heading: Closed for maintenance
+  closed_body: "The host opens again by itself, at {time} or sooner."
+
+asking:
+  button: Ask for access
+  message: A few words, if you like
+  help: Your name is sent along.
+  sent: It is sent. If somebody lets you in, you get a notification.
+  no_doc: What this address is about is not there, or you cannot open it.
+  wants_app: "{name} wants to open {app}"
+  wants_doc: "{name} wants to see something in {app}"
+  wants_ended: "{name} wants to open {app}, and their time here is over"
+  wants_place: "{name} wants to open {app}, and is not in {instance} yet"
+  says: "“{message}”"
+  let_in: Let them in
+  to_group: "Open it to {group}"
+  share: Open and share it
+  drop: Take it off the list
+  is_in: "{name} can open it now."
+
+reports:
+  button: Report a problem
+  heading: Reports
+  message: What went wrong
+  who: The admins of your instance and the owner of the host read it, and can answer.
+  sealed: The host cannot read what is in this app. So write nothing here that others should not know, and look at the picture before you send it.
+  picture: A picture, if it helps
+  picture_alt: The picture that is sent
+  no_picture: This picture cannot be used. Try another one.
+  also: This is sent along
+  app: "App: {app}"
+  link: "Address: {link}"
+  browser: "Browser: {browser}"
+  versions: "Versions: {versions}"
+  errors: "Last errors: {errors}"
+  send: Send
+  sent: The report is sent.
+  none: Nobody reported anything that is still open.
+  closed: Closed
+  answers: "Answers: {count}"
+  from: "Report from {name}"
+  around: What was sent along
+  find: Find it
+  said: Answers
+  answer: Answer
+  answer_text: "What you tell {name}"
+  close: Close the report
+  answered: The answer is sent.
+  is_closed: The report is closed.
+
+app_usage:
+  heading: App usage
+  of: "App usage in {instance}"
+  apps: The apps here
+  apps_help: How much they are used, what failed, what people reported, and what you announce.
+  since: "Counted since {day}."
+  people: "People who opened it: {week} in 7 days, {month} in 30 days, {quarter} in 90 days"
+  last: "Opened last on {day}"
+  never: Nobody opened it yet.
+  pages: From its pages
+  keys: With API keys
+  connectors: From Claude
+  links: With view links
+  schedules: By schedules
+  webhooks: By webhooks
+  calls: "{what}: {calls} calls in 90 days"
+  calls_errors: "{what}: {calls} calls in 90 days, {errors} of them failed"
+  who: Who opened it
+  unused: Not used by any app
+  unused_help: These are in no app, and nothing used them for 90 days. You can remove them if you know what they were for.
+  used: "Used last on {day}"
+  never_used: Never used since it is counted
+  kind_page: Page
+  kind_lambda: Lambda
+  kind_collection: Collection
+
+errors_list:
+  heading: Errors
+  of: "Errors in {instance}"
+  body: What failed in the last 30 days, without what anybody wrote.
+  none: Nothing failed.
+  before: Errors before that
+  by_link: Somebody with a link
+  by_key: "An API key of {name}"
+
 errors:
+  read_only_now: The host is being worked on. You can read everything, and change things once that is done.
+  closed_now: The host is closed for maintenance. It opens again by itself.
   app_moved: The app has an address of its own now. Copy what you wrote, and put it in there.
   not_left_out: The browser could not take it out just now, so it is still there. Try again.
   cannot_send: Something went wrong in this browser.

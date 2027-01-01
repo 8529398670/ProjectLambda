@@ -16,7 +16,7 @@ const AppList = {
 			icon: "grid" , name: app.name , details: [ "/" + app.slug ] , problem: Build.sentence( app.problem ) , open: () => Manage.enter( () => this.one( app ) ),
 		}));
 		const add = Build.button( Text.get( "apps.add" ) , () => Manage.enter( () => this.one( null ) ) , "btn-primary" );
-		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) , await Exports.card( items , offers.instances ) ];
+		return [ Build.card( "" , Build.rows( rows , Text.get( "home.empty" ) ) , Build.buttons( add ) ) , await AppUsage.unused() , await Exports.card( items , offers.instances ) ];
 	},
 
 	async one( app ) {
@@ -38,7 +38,8 @@ const AppList = {
 			await Transport.send( "apps.remove" , { id } );
 			Manage.leave( Text.get( "apps.removed" ) );
 		});
-		return [ ...shown , Build.card( Text.get( "apps.more" ) , Build.line( Text.get( "apps.remove_help" ) , "" ) , Build.buttons( back , remove ) ) ];
+		const usage = await AppUsage.ofApp( id , this.offers.instances.filter( ( one ) => app.instances.includes( one.id ) ) );
+		return [ ...shown , usage , Build.card( Text.get( "apps.more" ) , Build.line( Text.get( "apps.remove_help" ) , "" ) , Build.buttons( back , remove ) ) ];
 	},
 
 	form( editor ) {

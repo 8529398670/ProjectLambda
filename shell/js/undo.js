@@ -261,7 +261,7 @@ const Undo = {
 			const envelope = await Updating.insist( page , () => Page.send( page , { verb , input , idempotency_key , ...act } ) );
 			if ( !envelope.error ) return envelope.result;
 			const { source , code } = envelope.error;
-			const isLost = source === "browser" && code === "unreachable" || source === "host" && [ 429 , 503 ].includes( envelope.status );
+			const isLost = source === "browser" && code === "unreachable" || source === "host" && [ 429 , 503 ].includes( envelope.status ) && !Maintenance.CODES.has( code );
 			if ( !isLost || left === 0 ) throw new HostError( envelope.status , envelope.error );
 			await this.wait( Math.max( ( envelope.error.retry_after ?? 0 ) * 1000 , this.LOST_WAIT ) );
 		}

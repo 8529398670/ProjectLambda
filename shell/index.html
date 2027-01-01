@@ -105,6 +105,12 @@
 	<script src="/_host/shell/js/person.js" defer></script>
 	<script src="/_host/shell/js/everyone.js" defer></script>
 	<script src="/_host/shell/js/why.js" defer></script>
+	<script src="/_host/shell/js/panel.js" defer></script>
+	<script src="/_host/shell/js/notes_bar.js" defer></script>
+	<script src="/_host/shell/js/notes_screen.js" defer></script>
+	<script src="/_host/shell/js/asking.js" defer></script>
+	<script src="/_host/shell/js/reports.js" defer></script>
+	<script src="/_host/shell/js/usage_screen.js" defer></script>
 	<script src="/_host/shell/js/notices.js" defer></script>
 	<script src="/_host/shell/js/instances.js" defer></script>
 	<script src="/_host/shell/js/trash.js" defer></script>
@@ -147,6 +153,7 @@
 				<a id="bar-trash" href="/_host/trash"><i class="bi bi-trash3" aria-hidden="true"></i><span data-i18n="trash.heading"></span></a>
 				<a id="bar-icon" href="/_host/home-screen" hidden><i class="bi bi-phone" aria-hidden="true"></i><span data-i18n="home_screen.heading"></span></a>
 				<a id="bar-look" href="/_host/look"><i class="bi bi-palette" aria-hidden="true"></i><span data-i18n="look.heading"></span></a>
+				<button id="bar-report" type="button"><i class="bi bi-flag" aria-hidden="true"></i><span data-i18n="reports.button"></span></button>
 				<a id="bar-account" href="/_host/account"><i class="bi bi-person-circle" aria-hidden="true"></i><span class="shell-bar-words"><span data-i18n="nav.account"></span><span id="bar-name" class="small text-body-secondary"></span></span></a>
 			</div>
 		</host-menu>
@@ -439,7 +446,19 @@
 				<div class="shell-mark"><i class="bi bi-signpost-split" aria-hidden="true"></i></div>
 				<h1 class="h4" data-i18n="nothing.heading"></h1>
 				<p data-i18n="nothing.body"></p>
-				<a class="btn btn-primary" href="/" data-i18n="nothing.button"></a>
+				<a class="btn btn-primary w-100" href="/" data-i18n="nothing.button"></a>
+				<!-- Asking for it. js/asking.js fills it, also if there is nothing there. -->
+				<div id="nothing-ask" class="mt-4" hidden></div>
+			</div>
+		</section>
+
+		<!-- While the owner has closed the host. js/notes_bar.js shows it. -->
+		<section id="screen-closed" class="card" hidden>
+			<div class="card-body">
+				<div class="shell-mark"><i class="bi bi-cone-striped" aria-hidden="true"></i></div>
+				<h1 class="h4" data-i18n="maintenance.closed_heading"></h1>
+				<p id="closed-body" role="status"></p>
+				<button id="closed-again" type="button" class="btn btn-outline-secondary w-100" data-i18n="pieces.try_again"></button>
 			</div>
 		</section>
 
@@ -583,6 +602,8 @@
 				<a href="/_host/usage" data-i18n="usage.heading"></a>
 				<a href="/_host/backups" data-i18n="backups.heading"></a>
 				<a href="/_host/activity" data-i18n="activity.heading"></a>
+				<a href="/_host/notes" data-i18n="notes.heading"></a>
+				<a href="/_host/reports" data-i18n="reports.heading"></a>
 			</nav>
 			<h1 id="manage-heading" class="h4" tabindex="-1"></h1>
 			<div id="manage-body" class="shell-manage"></div>
@@ -662,6 +683,16 @@
 		</div>
 		<div id="shortcuts-list"></div>
 		<p id="shortcuts-problem" class="text-danger mt-3 mb-0" role="alert"></p>
+	</host-dialog>
+
+	<!-- Of the shell itself, such as a report of a problem. js/panel.js shows it. -->
+	<host-dialog id="panel">
+		<div class="shell-between">
+			<h2 id="panel-heading" class="h5"></h2>
+			<button type="button" class="btn btn-outline-secondary btn-sm" data-close data-i18n="pieces.close"></button>
+		</div>
+		<div id="panel-list"></div>
+		<p id="panel-problem" class="text-danger mt-3 mb-0" role="alert"></p>
 	</host-dialog>
 
 	<!-- A question of js/ask.js, over all of it. -->

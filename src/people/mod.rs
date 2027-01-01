@@ -16,8 +16,10 @@ mod leaving;
 mod limits;
 mod links;
 mod looks;
+mod maintenance;
 mod many;
 mod members;
+mod notes;
 mod passes;
 mod passkeys;
 mod passwords;
@@ -74,8 +76,9 @@ use crate::owner::Whose;
 use crate::packed::Pack;
 use crate::pick::Pick;
 use crate::store::{ Database , PEOPLE , REMOVED_DEVICES , SESSIONS , Tx };
+use crate::usage;
 use crate::web::Limits;
-use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site };
+use crate::wire::{ Caller , Callers , Came , Failure , Reach , SignedIn , Site , Verb };
 
 /// How many requests a minute the shell can send for one person, besides those of the pages. It is
 /// as many as the pages have if the settings give those more.
@@ -203,6 +206,8 @@ pub struct People {
 	instances: RwLock<HashMap<Uuid , Arc<Instance>>> ,
 	/// What the owner picked, if anything.
 	pick: RwLock<Option<Arc<Pick>>> ,
+	/// What the owner planned, also after it is over.
+	maintenance: RwLock<Option<maintenance::Maintenance>> ,
 	page_keys: PageKeys ,
 	call_keys: Arc<CallKeys> ,
 	/// What goes on for API keys, by the key, the instance, the account and the app.
@@ -214,6 +219,7 @@ pub struct People {
 	requests: Limits ,
 	/// Counts the calls of lambdas through each link.
 	link_calls: Counts ,
+	counts: usage::Counts ,
 }
 
 impl People {
@@ -225,6 +231,7 @@ impl People {
 	pub fn open( settings: Settings , database: Database , keys: HostKeys ) -> Result<Self> {
 		let set_up = database
 			.view( |tx| Ok( find_owner( tx )?.is_some_and( |( _ , owner )| owner.setup_done ) ) )?;
+		let maintenance = RwLock::new( maintenance::Maintenance::load( &database )? );
 		let people = Self {
 			settings ,
 			database ,
@@ -236,6 +243,7 @@ impl People {
 			when_ended: OnceLock::new() ,
 			instances: RwLock::default() ,
 			pick: RwLock::default() ,
+			maintenance ,
 			page_keys: PageKeys::default() ,
 			call_keys: Arc::default() ,
 			api_calls: Mutex::default() ,
@@ -244,10 +252,16 @@ impl People {
 			sizes: limits::Sizes::default() ,
 			requests: Limits::default() ,
 			link_calls: Counts::default() ,
+			counts: usage::Counts::default() ,
 		};
 		people.open_instances()?;
 		people.follow_pick()?;
 		Ok( people )
+	}
+
+	/// What counts how much is used.
+	pub( crate ) fn counts( &self ) -> &usage::Counts {
+		&self.counts
 	}
 
 	/// The host's own address.
@@ -362,6 +376,14 @@ impl Callers for People {
 
 	fn check_role( &self , reach: &Reach , verb: &str , changes: bool ) -> Result<()> {
 		self.check_role( reach , verb , changes )
+	}
+
+	fn check_maintenance( &self , caller: &Caller , verb: &Verb ) -> Result<()> {
+		self.check_maintenance( caller , verb )
+	}
+
+	fn ended( &self , id: Uuid , caller: &Caller , failure: Option<&Failure> ) {
+		self.counts.ended( id , caller , failure );
 	}
 
 	fn take_request( &self , reach: &Reach ) -> Result<Option<Duration>> {

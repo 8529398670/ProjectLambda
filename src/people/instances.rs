@@ -24,9 +24,11 @@ use crate::json::Json;
 use crate::locks::Locks;
 use crate::owner;
 use crate::pick::Follows;
+use crate::reports;
 use crate::store::{
 	ACCOUNTS , Database , INSTANCES , LAST_OPENED , PEOPLE , Tx , instance_dir , private_folder ,
 };
+use crate::usage;
 use crate::wire::Failure;
 use crate::yaml::{ self , Value };
 use crate::{ log , names };
@@ -552,6 +554,8 @@ impl People {
 			}
 			purge_gone( tx , id )?;
 			purge_rights( tx , id )?;
+			usage::purge( tx , id )?;
+			reports::purge( tx , id )?;
 			tx.delete( INSTANCES , id.as_bytes() )
 		})?;
 		self.instances.write().expect( "nothing panics with this lock" ).remove( &id );

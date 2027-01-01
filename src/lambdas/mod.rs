@@ -385,6 +385,10 @@ impl Lambdas {
 		{
 			log!( "[error] noting how {} ended: {error:#}" , asked.lambda.name );
 		}
+		if asked.reach.trial.is_none() {
+			let counts = self.people.counts();
+			counts.ran( asked.request_id , asked.reach , asked.lambda.id , failure );
+		}
 		done
 	}
 

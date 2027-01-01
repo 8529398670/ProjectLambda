@@ -13,7 +13,7 @@ const Page = {
 		"page.say" , "page.ask" , "page.ask_text" , "page.save_file",
 		"page.announce" , "page.bar" , "page.back" , "page.forward" , "page.shortcuts",
 		"groups.create" , "groups.list" , "groups.members" , "groups.change" , "groups.leave" , "groups.rename" , "groups.delete" , "people.find",
-		"page.share" , "page.groups",
+		"page.share" , "page.report" , "page.ask_access" , "page.groups",
 		"channels.open" , "channels.close" , "channels.send" , "page.waiting",
 		"notices.send",
 		"schedules.save" , "schedules.list" , "schedules.run" , "schedules.pause" , "schedules.resume" , "schedules.delete",
@@ -234,7 +234,11 @@ const Page = {
 			try { return await Waiting.answer( page , { input , ...act } ); } finally { page.waiting--; }
 		}
 		if ( isOf( "docs" ) || Docs.CALLS.has( verb ) && ( input?.docs ?? input?.into ?? null ) !== null ) {
-			try { return isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) ); } finally { page.waiting--; }
+			try {
+				const answer = isDone( await Docs.answer( page , { verb , input , idempotency_key , ...act , ...this.savingOf( message ) } ) );
+				if ( verb === "docs.get" && answer.error?.code === "not_found" ) Asking.offer( page , input?.id );
+				return answer;
+			} finally { page.waiting--; }
 		}
 		if ( Object.hasOwn( Sharing.OTHERS , verb ) ) {
 			try { return await Sharing.answer( page , { verb , input } , act ); } finally { page.waiting--; }

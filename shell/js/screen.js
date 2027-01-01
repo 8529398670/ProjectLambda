@@ -1,12 +1,13 @@
 // What is on the screen: one section at a time, and a line for what went wrong.
 const Screen = {
-	single: [ "not-set-up" , "signed-out" , "sign-in" , "code" , "second" , "setup" , "take-over" , "recovery" , "passkey" , "keys" , "pass" , "nothing" , "link" , "removed" ],
+	single: [ "not-set-up" , "signed-out" , "sign-in" , "code" , "second" , "setup" , "take-over" , "recovery" , "passkey" , "keys" , "pass" , "nothing" , "closed" , "link" , "removed" ],
 
 	// show puts one section on the screen and hides the others. There is none for
 	// page, which has the whole screen below the bar.
 	show( name ) {
 		this.clear();
 		for ( const section of document.querySelectorAll( "main > section" ) ) section.hidden = section.id !== "screen-" + name;
+		document.getElementById( "nothing-ask" ).hidden = true;
 		document.title = Text.get( "host.name" );
 		document.getElementById( "main" ).classList.toggle( "is-single" , this.single.includes( name ) );
 	},

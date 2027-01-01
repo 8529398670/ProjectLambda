@@ -23,7 +23,7 @@ impl People {
 			changes ,
 			before_setup ,
 		};
-		let verbs: [ ( Verb , Do ); 65 ] = [
+		let verbs: [ ( Verb , Do ); 71 ] = [
 			( session( "accounts.last" , true , false ) , |people , call , input| {
 				people.note_account( call , input )?;
 				Ok( Json::Null )
@@ -95,6 +95,14 @@ impl People {
 			( session( "look.save" , true , false ) , |people , call , input| {
 				people.save_look( call , input )
 			}) ,
+			( session( "maintenance.end" , true , false ) , |people , call , _| {
+				people.check_owner( call )?;
+				people.end_maintenance()?;
+				Ok( Json::Null )
+			}) ,
+			( session( "maintenance.plan" , true , false ) , |people , call , input| {
+				people.plan_maintenance( call , input )
+			}) ,
 			( session( "members.end_device" , true , false ) , |people , call , input| {
 				people.end_device_of( call , input )?;
 				Ok( Json::Null )
@@ -134,6 +142,18 @@ impl People {
 			( session( "owner.save" , true , false ) , |people , call , input| {
 				people.change_list( call.signed_in()? , input )?;
 				Ok( Json::Null )
+			}) ,
+			( session( "notes.close" , true , false ) , |people , call , input| {
+				people.close_note( call , input )
+			}) ,
+			( session( "notes.list" , false , false ) , |people , call , input| {
+				people.list_notes( call , input )
+			}) ,
+			( session( "notes.remove" , true , false ) , |people , call , input| {
+				people.remove_note( call , input )
+			}) ,
+			( session( "notes.save" , true , false ) , |people , call , input| {
+				people.save_note( call , input )
 			}) ,
 			( anyone( "passes.use" , true ) , |people , call , input| people.use_pass( input , call ) ) ,
 			(
@@ -300,7 +320,7 @@ const FOLLOWED: [ &str; 5 ] =
 	[ "accounts.make" , "invites.accept" , "invites.join" , "owner.save" , "setup.finish" ];
 
 /// What goes in the activity log. Every new session is in it by itself.
-pub( crate ) const NOTED: [ &str; 30 ] = [
+pub( crate ) const NOTED: [ &str; 34 ] = [
 	"accounts.make" ,
 	"devices.end" ,
 	"instances.set_limits" ,
@@ -308,12 +328,16 @@ pub( crate ) const NOTED: [ &str; 30 ] = [
 	"invites.cancel" ,
 	"invites.extend" ,
 	"invites.make" ,
+	"maintenance.end" ,
+	"maintenance.plan" ,
 	"members.end_device" ,
 	"members.make_link" ,
 	"members.reset_second" ,
 	"members.set_end" ,
 	"members.set_limits" ,
 	"members.set_role" ,
+	"notes.remove" ,
+	"notes.save" ,
 	"members.unlock" ,
 	"owner.save" ,
 	"passkeys.add" ,

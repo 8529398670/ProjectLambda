@@ -172,6 +172,7 @@ The host sends the owner a message through Pushover or iPB, as `alerts` in `conf
 | `docker/host.sh invite <instance>` | Prints a link that gives somebody new an account in an instance, with keys that the host never sees |
 | `docker/host.sh owner-link --sign-out` | Signs out every device of the owner, and prints a new link |
 | `docker/host.sh owner-link --reset-2fa` | Takes away the owner's sign-in codes, for a lost phone, and prints a new link |
+| `docker/host.sh maintenance end` | Ends planned maintenance at once, or calls it off |
 | `docker/host.sh new-secret-key` | Gives the host another `config/secret.key`, if somebody may have seen it |
 | `docker/host.sh start-over` | Lets an owner without any passkey, device or recovery key make a new one |
 

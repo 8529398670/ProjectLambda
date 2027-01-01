@@ -1,5 +1,6 @@
 // Lines below the bar about the person themselves: who made a sign-in link for them, where their time
-// is over soon, and an owner whose key is another one than their browser knows.
+// is over soon, and an owner whose key is another one than their browser knows. js/notes_bar.js and
+// js/asking.js put lines there too.
 const Notices = {
 	// What was closed here. It is back after the next load, if it still holds.
 	closed: new Set(),
@@ -14,7 +15,7 @@ const Notices = {
 	draw() {
 		const box = document.getElementById( "notices" );
 		// A line that stays keeps its button, which someone may be about to press.
-		const now = [ ...this.lines.values() ].map( ( { text } ) => text ).join( "\n" );
+		const now = [ ...this.lines ].map( ( [ name , { text } ] ) => `${name} ${text}` ).join( "\n" );
 		if ( box.dataset.now === now ) return;
 		box.dataset.now = now;
 		box.hidden = this.lines.size === 0;

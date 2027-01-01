@@ -33,7 +33,7 @@ const Bell = {
 
 	// isHere says whether somebody with an account is signed in here, as far as the screen shows it.
 	get isHere() {
-		return !Visits.here && ( Page.current !== null || !document.getElementById( "bar" ).hidden );
+		return !Visits.here && ( Page.current !== null || Maintenance.isShown || !document.getElementById( "bar" ).hidden );
 	},
 
 	// ask gets the number. Nothing waits for it, and without the host it stays as it is.
@@ -42,9 +42,11 @@ const Bell = {
 		const page = Page.current;
 		const looks = !document.hidden && document.hasFocus();
 		try {
-			const { unread , asks , tells_names } = await Transport.send( "notices.count" , page ? { app: page.app.id , looks } : {} );
+			const { unread , asks , tells_names , notes , maintenance } = await Transport.send( "notices.count" , page ? { app: page.app.id , looks } : {} );
 			this.tellsNames = tells_names && await Firsts.of( "tells_names" , "here" ) === true;
 			this.showNumber( unread );
+			NotesBar.take( { notes , maintenance } );
+			Maintenance.turn();
 			// The screen for it is at the host's own address.
 			if ( asks && !Shell.main ) this.offer();
 			await PushHere.check();

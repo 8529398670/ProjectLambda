@@ -277,6 +277,13 @@ impl Live {
 		}
 	}
 
+	/// Lets every open page know that there are other announcements. A link gets none.
+	pub( crate ) fn tell_notes( &self ) {
+		for tab in self.tabs().values().filter( |tab| tab.reach.visit.is_none() ) {
+			tab.tell_notes();
+		}
+	}
+
 	fn others( &self , instance: Uuid , place: &Place ) -> Vec<Arc<Tab>> {
 		let tabs = self.tabs();
 		let here = tabs.values().filter( |tab| tab.reach.instance == instance && tab.hears( place ) );

@@ -100,6 +100,10 @@ impl Waiting {
 impl Schedules {
 	/// Starts everything that is due.
 	pub( crate ) fn round( &self , now: Timestamp ) {
+		// What is due stays so, and runs once when that is over.
+		if self.parts.people.maintenance_now().is_some() {
+			return;
+		}
 		let mut soon = HashMap::new();
 		for instance in self.parts.people.instances() {
 			if instance.is_test || instance.removed().is_some() || self.parts.jobs.is_stopping()

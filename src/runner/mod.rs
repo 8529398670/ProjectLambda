@@ -105,6 +105,11 @@ impl Stop {
 		self.asked.notify_all();
 	}
 
+	/// Forgets that someone wanted it to end, once it has and will run again.
+	pub fn forget( &self ) {
+		*self.lock() = None;
+	}
+
 	/// Whether someone wants it to end.
 	#[ must_use ]
 	pub fn is_asked( &self ) -> bool {

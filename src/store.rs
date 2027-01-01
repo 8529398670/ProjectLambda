@@ -204,6 +204,23 @@ pub const REMOVED: Bucket = Bucket( "removed" );
 pub const SETTING_CHANGES: Bucket = Bucket( "setting_changes" );
 /// The same for what admins changed of people, for many at once.
 pub const PEOPLE_CHANGES: Bucket = Bucket( "people_changes" );
+/// How much an app was used in an instance on a day, by the instance, the app and the day.
+pub const USAGE: Bucket = Bucket( "usage" );
+/// The day of the last use of a page, lambda or collection, and the day that the counting began.
+pub const LAST_USED: Bucket = Bucket( "last_used" );
+/// Calls that failed, by the instance, the time and the request.
+pub const FAILED_CALLS: Bucket = Bucket( "failed_calls" );
+/// Reports of problems, and the picture of each that has one.
+pub const REPORTS: Bucket = Bucket( "reports" );
+pub const REPORT_PICTURES: Bucket = Bucket( "report_pictures" );
+/// Who asked for access to what, by an ID.
+pub const ASKS: Bucket = Bucket( "asks" );
+/// Announcements, by their ID.
+pub const NOTES: Bucket = Bucket( "notes" );
+/// Which text of an announcement a person closed, by the person and its ID.
+pub const NOTES_CLOSED: Bucket = Bucket( "notes_closed" );
+/// The maintenance that the owner planned.
+pub const MAINTENANCE: Bucket = Bucket( "maintenance" );
 /// What time it was when the host looked last.
 pub const CLOCK: Bucket = Bucket( "clock" );
 
@@ -267,7 +284,7 @@ pub const PUSH_DEVICES: Bucket = Bucket( "push_devices" );
 pub const PORTAL: Bucket = Bucket( "portal" );
 
 /// Every bucket of host.db.
-pub const HOST_BUCKETS: [ Bucket; 66 + cfg!( feature = "portal" ) as usize ] = [
+pub const HOST_BUCKETS: [ Bucket; 75 + cfg!( feature = "portal" ) as usize ] = [
 	PEOPLE ,
 	ACCOUNTS ,
 	INSTANCES ,
@@ -307,6 +324,15 @@ pub const HOST_BUCKETS: [ Bucket; 66 + cfg!( feature = "portal" ) as usize ] = [
 	REMOVED ,
 	SETTING_CHANGES ,
 	PEOPLE_CHANGES ,
+	USAGE ,
+	LAST_USED ,
+	FAILED_CALLS ,
+	REPORTS ,
+	REPORT_PICTURES ,
+	ASKS ,
+	NOTES ,
+	NOTES_CLOSED ,
+	MAINTENANCE ,
 	CLOCK ,
 	BACKUP_KEYS ,
 	BACKUPS ,

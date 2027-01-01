@@ -32,7 +32,7 @@ except urllib.error.HTTPError as error:
 json.dump( { 'result': answer } , sys.stdout )
 ";
 
-fn repo() -> TempDir {
+pub( super ) fn repo() -> TempDir {
 	let folder = TempDir::new().unwrap();
 	let write = |name: &str , file: &str , text: &str| {
 		let place = folder.path().join( name );
@@ -61,7 +61,7 @@ fn script( shell: &Shell , key: &str , verb: &str , input: &Value ) -> Value {
 	send( &shell.host , "POST" , "/_host/api" , &headers , body.as_bytes() ).envelope()
 }
 
-fn jobs( shell: &Shell , who: &Browser ) -> Vec<Value> {
+pub( super ) fn jobs( shell: &Shell , who: &Browser ) -> Vec<Value> {
 	let mut all = shell.ask( who , "jobs.list" , &json!( { "limit": 100 } ) );
 	std::mem::take( all[ "result" ][ "items" ].as_array_mut().unwrap() )
 }
@@ -70,7 +70,7 @@ fn is_over( job: &Value ) -> bool {
 	[ "finished" , "failed" , "cancelled" ].contains( &job[ "state" ].as_str().unwrap() )
 }
 
-fn rest( shell: &Shell , who: &Browser ) {
+pub( super ) fn rest( shell: &Shell , who: &Browser ) {
 	let started = Instant::now();
 	while !jobs( shell , who ).iter().all( is_over ) {
 		assert!( started.elapsed() < Duration::from_secs( 60 ) );
@@ -149,7 +149,7 @@ fn a_stopped_key_follows_nothing() {
 	assert_eq!( after.0 , 0 , "events after the stop" );
 }
 
-fn save( shell: &Shell , key: &str , name: &str , more: &Value ) -> Timestamp {
+pub( super ) fn save( shell: &Shell , key: &str , name: &str , more: &Value ) -> Timestamp {
 	let mut input = json!( { "name": name , "lambda": "test/lambdas/work" , "collections": {} } );
 	input.as_object_mut().unwrap().extend( more.as_object().unwrap().clone() );
 	let made = script( shell , key , "schedules.save" , &input );

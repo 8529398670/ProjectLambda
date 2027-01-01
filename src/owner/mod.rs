@@ -34,7 +34,9 @@ pub( crate ) use recovery::{
 	save_wraps , wrap_of ,
 };
 pub use save::{ AccountKeys , Change };
-pub( crate ) use save::{ LONGEST_APP_KEYS , LONGEST_KEY , add_account , read_id , read_sealed };
+pub( crate ) use save::{
+	LONGEST_APP_KEYS , LONGEST_KEY , add_account , read_id , read_id_of , read_sealed ,
+};
 
 /// Whose secret it is.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq , Hash ) ]

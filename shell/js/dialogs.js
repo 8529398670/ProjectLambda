@@ -69,6 +69,8 @@ const Dialogs = {
 				"page.step": "addStep",
 				"page.waiting": "waiting",
 				"page.listen": "listen",
+				"page.report": "report",
+				"page.ask_access": "askAccess",
 			}[ verb ];
 			return { status: 200 , request_id: Transport.newId() , result: await this[ work ]( page , Fields.isObject( input ) ? input : {} , signal ) };
 		} catch ( error ) {
@@ -86,6 +88,14 @@ const Dialogs = {
 		if ( page === Page.current ) Bar.hide( hidden );
 		return {};
 	},
+
+	// Each opens over the page, and the person writes and sends it.
+	async report( page ) {
+		if ( page === Page.current ) await Reports.open();
+		return {};
+	},
+
+	askAccess: ( page ) => page === Page.current ? Asking.open() : {},
 
 	waiting: ( page ) => ( { items: Waiting.list( page ) } ),
 	back: ( page ) => Dialogs.step( page , -1 ),

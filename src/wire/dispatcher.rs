@@ -169,6 +169,9 @@ impl Dispatcher {
 			Err( failure ) => return Envelope::failed( id , failure ) ,
 		};
 		let Some( found ) = found else { return Envelope::failed( id , Failure::unknown_verb() ) };
+		if let Err( error ) = self.callers.check_maintenance( &caller , &found.verb ) {
+			return Envelope::failed( id , as_failure( id , error ) );
+		}
 		if request.deadline.is_some_and( |deadline| deadline <= Timestamp::now() ) {
 			return Envelope::failed( id , Failure::timed_out() );
 		}
@@ -207,6 +210,7 @@ impl Dispatcher {
 		{
 			outcome = Err( Failure::no_room() );
 		}
+		self.callers.ended( id , &call.caller , outcome.as_ref().err() );
 		let is_job = call.is_job;
 		Envelope { request_id: id , outcome , set_cookie , held: Some( held ) , beside , is_job }
 	}

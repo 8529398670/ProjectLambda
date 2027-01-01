@@ -325,6 +325,11 @@ impl People {
 		Ok( found.map( |person| person.name ).unwrap_or_default() )
 	}
 
+	/// The same by the ID itself.
+	pub( crate ) fn name_of( &self , id: Uuid ) -> Result<String> {
+		self.name_of_person( &id.to_string() )
+	}
+
 	/// What a device of the one who calls is called.
 	pub( super ) fn name_of_device( &self , id: Uuid ) -> Result<String> {
 		let found: Option<Session> = self.database.view( |tx| tx.get( SESSIONS , id.as_bytes() ) )?;
@@ -519,6 +524,7 @@ impl People {
 				Ok( ( person , needs_keys , starts_over , restored( tx )? , needs_second ) )
 			})?;
 		self.renew( call )?;
+		let [ notes , maintenance ] = self.notes_for( signed_in.person )?;
 		Ok( Json::object( [
 			( "person" , signed_in.person.into() ) ,
 			( "name" , person.name.into() ) ,
@@ -531,6 +537,8 @@ impl People {
 			( "csrf" , csrf_token( &self.keys.csrf , signed_in.session ).into() ) ,
 			( "only_app" , self.pack().map( |pack| pack.slug().to_owned() ).into() ) ,
 			( "look" , self.own_look( signed_in.person )? ) ,
+			notes ,
+			maintenance ,
 		]))
 	}
 }

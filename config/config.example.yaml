@@ -103,6 +103,10 @@ keeping:
   uploads: 24h              # how long a file that was not sent to its end is kept, so that a page can go on
   exports: 24h              # how long an export can be downloaded, and how long one that you bring waits for you
   removed: 30d              # how long a removed collection, app or repo can come back
+  usage: 365d               # how long the host knows how much each app was used on a day
+  reports: 30d              # how long a report of a problem is kept once it is closed
+asking:
+  a_day: 10                 # how many addresses somebody can ask for access to in a day
 backups:
   to: ""                    # where they go: a place that rclone on the machine knows, such as gdrive:HostBackups; without one there are none
   at: "02:00"               # the time of the day for the one of the night

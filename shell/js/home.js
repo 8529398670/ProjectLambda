@@ -77,13 +77,24 @@ const Home = {
 		const accounts = this.accounts.filter( ( { id } ) => app.opens_as.includes( id ) && ( !this.only || id === this.only ) );
 		const link = this.link( app );
 		if ( this.only ) link.addEventListener( "click" , () => { Switch.id = this.only; } );
-		if ( accounts.length < 2 ) return link;
+		const links = app.links?.length > 0 && this.links( app.links );
+		if ( accounts.length < 2 ) return links ? Build.make( "div" , "shell-app-box" , link , links ) : link;
 		const choice = Build.make( "div" , "shell-app-accounts" , ...accounts.map( ( account ) => {
 			const button = Build.button( Switch.nameOf( account ) , () => Switch.open( account.id , `/${app.slug}` ) , "btn-outline-secondary btn-sm" );
 			button.setAttribute( "aria-label" , Text.get( "switch.open_as" , { app: app.name , account: Switch.nameOf( account ) } ) );
 			return button;
 		}));
-		return Build.make( "div" , "shell-app-box" , link , choice );
+		return Build.make( "div" , "shell-app-box" , link , choice , links );
+	},
+
+	// links are the others that the file of the app names, such as its repo. They open beside this.
+	links( all ) {
+		return Build.make( "div" , "shell-app-accounts" , ...all.map( ( { name , address } ) => {
+			const link = Build.make( "a" , "btn btn-link btn-sm" , name );
+			link.href = address;
+			if ( !address.startsWith( "/" ) ) Object.assign( link , { target: "_blank" , rel: "noopener noreferrer" } );
+			return link;
+		}));
 	},
 
 	link( app ) {

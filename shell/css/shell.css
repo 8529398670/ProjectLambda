@@ -135,7 +135,13 @@ body {
 	background: var(--host-background);
 }
 
-/* Lines about the person, below the bar. */
+/* Lines about the person, below the bar. Long ones leave room for the page and scroll. */
+.shell-notices {
+	flex: none;
+	max-height: 35vh;
+	overflow-y: auto;
+}
+
 .shell-notice {
 	display: flex;
 	flex-wrap: wrap;
@@ -151,6 +157,30 @@ body {
 .shell-notice p {
 	flex: 1 1 12rem;
 	min-width: 0;
+}
+
+/* Beside what went wrong, for whoever is signed in. */
+.shell-report {
+	display: none;
+	margin-bottom: 1rem;
+}
+
+[role="alert"]:not([hidden], :empty) + .shell-report {
+	display: inline-block;
+}
+
+#bar[hidden] ~ :is(main, host-dialog) .shell-report,
+.is-visit .shell-report {
+	display: none;
+}
+
+.shell-report-picture img {
+	display: block;
+	max-width: 100%;
+	max-height: 20rem;
+	margin-bottom: 1rem;
+	border: 1px solid var(--host-border);
+	border-radius: 0.5rem;
 }
 
 /* What is shown is not how it is now. */

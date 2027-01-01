@@ -106,6 +106,7 @@ await host.docs.share( "cards" , id , [ { account , can: "read" , until: "2027-0
 const found = await host.people.find( "an" );                                    // { kind: "person" or "group" , id , name }
 ```
 
+- **What the person cannot open** fails with `not_found`, the same as what is not there. When the view of the page is about such a doc, the host offers by itself to ask for access. A page that has its own screen for it can have a button with `host.askForAccess()`.
 - **`host.share` is usually all it takes**, or `<host-share>`, a button with the same screen behind it. `host.groups.open()` is the screen for groups, and `host.groups.open( id )` the one of a group.
 - **Something with many docs that people share**, such as a board, is a group: make one, save each doc with it, and a new member has them all with one change.
 - **Docs that are there already** go into a group with `host.docs.putInGroup( "cards" , ids , board.id )`, 500 at most in one call, as if they had been made in it. Only somebody who manages a doc can do that, it cannot be undone, and whoever had the doc in another way has it no more. It can be asked again if it broke off.
@@ -315,6 +316,10 @@ Whoever uses an app can connect Claude to it with *Connect Claude* in the menu o
 If an app has several pages, Claude gets the guides of all of them. It gets none if its person left out some of the collections, because a guide names them.
 
 ## Errors
+
+A page that hides the bar needs a button with `host.report()`, which opens the host's form to report a problem. The person sees what is sent with it, and nothing of a doc is in it.
+
+While the owner works on the host, a change can fail with `read_only_now`. In a collection that works offline it waits in the browser and is sent afterwards, so the page has nothing to do.
 
 Every function throws a `host.Error` with `code`, `status`, `source` (`host`, `lambda` or `browser`), `message` and `details`. Decide by `code`, never by `message`. The library has already tried again after what passes, so show it, keep what the person wrote, and offer a button. A change of a doc whose answer got lost is asked for again and made once. For `host.call`, `unreachable` can mean that the lambda ran and only its answer got lost.
 

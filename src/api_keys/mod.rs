@@ -154,6 +154,12 @@ pub struct ApiKeys {
 	settings: Settings ,
 }
 
+/// Whether a key is that of a connector for Claude.
+pub( crate ) fn is_connector( tx: &Tx , id: Uuid ) -> Result<bool> {
+	let found: Option<Record> = tx.get( API_KEYS , id.as_bytes() )?;
+	Ok( found.is_some_and( |record| record.connector.is_some() ) )
+}
+
 /// Takes an account from every key. One that has none left goes too.
 ///
 /// # Errors

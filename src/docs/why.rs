@@ -1,5 +1,7 @@
 //! Why somebody cannot open a doc, for an admin who helps them. It asks what a real request asks.
 
+use std::collections::BTreeSet;
+
 use anyhow::Result;
 
 use super::{ Collection , Meta , find , is_there , knows };
@@ -52,6 +54,28 @@ pub( crate ) fn what_keeps(
 			Some( by_list( &sight , &doc )? )
 		};
 		Ok( Some( ( doc.owner , kept ) ) )
+	})
+}
+
+/// The accounts that can share a doc: whoever it is of, and who manages the list it is on.
+pub( crate ) fn who_can_share(
+	instance: &Instance ,
+	collection: &Collection ,
+	id: &str ,
+) -> Result<BTreeSet<Uuid>> {
+	instance.database.view( |tx| {
+		let Some( ( _ , doc ) ) = find( tx , instance , collection.id , id )? else {
+			return Ok( BTreeSet::new() );
+		};
+		let mut found = BTreeSet::from( [ doc.owner ] );
+		let sight = Sight::new( tx , doc.owner );
+		let list = doc.list.map( |under| sight.list( under.list ) ).transpose()?.flatten();
+		for member in list.iter().flat_map( |list| &list.members ).filter( |member| member.manages ) {
+			if let Some( Who::Account( account ) ) = member.who() {
+				found.insert( account );
+			}
+		}
+		Ok( found )
 	})
 }
 

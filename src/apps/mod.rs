@@ -9,7 +9,7 @@ mod sites;
 mod tests;
 mod visits;
 
-use std::collections::{ BTreeMap , BTreeSet };
+use std::collections::{ BTreeMap , BTreeSet , HashMap , HashSet };
 use std::fs;
 use std::io;
 use std::path::{ Path , PathBuf };
@@ -19,6 +19,7 @@ use anyhow::{ Context as _ , Result };
 use jiff::Timestamp;
 use serde::{ Deserialize , Serialize };
 
+use crate::collections::Offline;
 use crate::config::edit::{ self , New };
 use crate::disk::{ write_new , write_over };
 use crate::encryption::Uuid;
@@ -57,6 +58,10 @@ struct App {
 	description: Option<String> ,
 	/// Whether the home screen shows it.
 	listed: bool ,
+	/// Other links that the home screen shows with it, each with its name.
+	links: Vec<( String , String )> ,
+	/// What can be done in it while the host is away, if nothing else is stricter.
+	offline: Offline ,
 	/// Who has it. One that was removed can come back, so it stays in here.
 	instances: Vec<Uuid> ,
 	/// By their paths in the app.
@@ -388,6 +393,60 @@ impl Apps {
 	/// The instances that have an app now, in the order of its file.
 	fn instances_of( &self , app: &App ) -> impl Iterator<Item = Arc<Instance>> {
 		app.instances.iter().filter_map( |id| self.people.instance( *id ) )
+	}
+
+	/// How far behind an instance is in the list of an app. Plain links lead to the first one.
+	pub( crate ) fn place_in( &self , app: Uuid , instance: Uuid ) -> usize {
+		let found = self.list().into_iter().find( |one| one.id == app );
+		let place = found.and_then( |app| app.instances.iter().position( |id| *id == instance ) );
+		place.unwrap_or( usize::MAX )
+	}
+
+	/// The pages and lambdas that no app has, also not through another one, and the collections that
+	/// nothing in an app of their instance lists. Each comes with its name and what it is.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub( crate ) fn in_no_app( &self ) -> Vec<( Uuid , String , &'static str , Option<Uuid> )> {
+		let all = self.pieces.all();
+		let by_name: HashMap<_ , _> = all.iter().map( |one| ( one.name.as_str() , one ) ).collect();
+		let ( mut everywhere , mut listed ) = ( HashSet::new() , HashSet::new() );
+		for app in self.list() {
+			let clients = app.clients.values().flat_map( |one| &one.lambdas );
+			let sites = app.sites.values().flat_map( |one| &one.published_by );
+			let own = app.pages.values().chain( &app.lambdas ).chain( clients ).chain( sites );
+			let ( mut next , mut has ) = ( own.copied().collect::<Vec<_>>() , HashSet::new() );
+			while let Some( id ) = next.pop() {
+				if !has.insert( id ) {
+					continue;
+				}
+				let Some( piece ) = all.iter().find( |one| one.id == id ) else { continue };
+				let named = piece.lambdas.iter().filter_map( |name| by_name.get( name.as_str() ) );
+				next.extend( named.map( |one| one.id ) );
+				for instance in &app.instances {
+					listed.extend(
+						piece.collections.keys().map( |name| ( *instance , name.clone() ) ) ,
+					);
+				}
+			}
+			for name in app.clients.values().flat_map( |one| one.collections.keys() ) {
+				listed.extend( app.instances.iter().map( |instance| ( *instance , name.clone() ) ) );
+			}
+			everywhere.extend( has );
+		}
+		let mut found = Vec::new();
+		for piece in all.iter().filter( |one| !everywhere.contains( &one.id ) ) {
+			found.push( ( piece.id , piece.name.clone() , piece.kind.as_str() , None ) );
+		}
+		for instance in self.people.instances().into_iter().filter( |one| !one.is_test ) {
+			for one in instance.collections.all() {
+				if !listed.contains( &( instance.id , one.name.clone() ) ) {
+					found.push( ( one.id , one.name.clone() , "collection" , Some( instance.id ) ) );
+				}
+			}
+		}
+		found
 	}
 
 	/// The apps that an instance has, and whether each is in another one too.

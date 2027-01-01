@@ -31,6 +31,7 @@ const PeopleList = {
 			this.isAtLeast( place.role , "instance-admin" ) && await Webhooks.card( place ),
 			place.role === "owner" && await Hooks.card( place , accounts.items ),
 			this.isAtLeast( place.role , "instance-admin" ) && place.role !== "owner" && !Shell.onlyApp && Build.card( Text.get( "sites.heading" ) , Build.line( Text.get( "sites.of_admin" ) , "" ) , Build.buttons( Build.button( Text.get( "sites.link" ) , () => Manage.goTo( Sites.PATH ) ) ) ),
+			this.isAtLeast( place.role , "instance-admin" ) && this.more( place ),
 			Build.card( Text.get( "schedules.heading" ) , Build.line( Text.get( "schedules.of_instance" ) , "" ) , Build.buttons( Build.button( Text.get( "schedules.link" ) , () => Manage.enter( async () => [ Text.get( "schedules.heading" ) , await Schedules.card( accounts.items , place.id ) ] ) ) ) ),
 			left.items.length > 0 && this.left( left.items , people , place ),
 			this.apps( apps.items , members.items , { ...place , groups: apps.groups } ),
@@ -40,6 +41,17 @@ const PeopleList = {
 			}),
 			place.role === "owner" && Owner.isOpen && Build.card( Text.get( "people.key_heading" ) , Build.line( Text.get( "people.key_help" ) , "mb-2" ) , Build.code( OwnerKey.ownFingerprint() ) ),
 		];
+	},
+
+	// more leads to what an admin of the instance sees of its apps.
+	more( place ) {
+		const button = ( text , work ) => Build.button( Text.get( text ) , work );
+		return Build.card( Text.get( "app_usage.apps" ) , Build.line( Text.get( "app_usage.apps_help" ) , "" ) , Build.buttons(
+			button( "app_usage.heading" , () => Manage.enter( () => AppUsage.of( place ) ) ),
+			button( "errors_list.heading" , () => Manage.enter( () => ErrorList.of( place ) ) ),
+			button( "reports.heading" , () => Manage.goTo( "/_host/reports" ) ),
+			button( "notes.heading" , () => Manage.enter( () => NoteList.of( place ) ) ),
+		));
 	},
 
 	isAtLeast( role , least ) {

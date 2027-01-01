@@ -77,6 +77,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `notices.send` | Yes | Yes |
 | `page.announce` | Yes | |
 | `page.ask` | Yes | |
+| `page.ask_access` | Yes | |
 | `page.ask_text` | Yes | |
 | `page.back` | Yes | |
 | `page.bar` | Yes | |
@@ -86,6 +87,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.history` | Yes | |
 | `page.listen` | Yes | |
 | `page.redo` | Yes | |
+| `page.report` | Yes | |
 | `page.save_file` | Yes | |
 | `page.say` | Yes | |
 | `page.share` | Yes | |
@@ -142,6 +144,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `cannot_tell` | 409 | This change can have been saved before. |
 | `cannot_undo` | 409 | This cannot be taken back. |
 | `changed` | 412 | Something of this was changed since. |
+| `closed_now` | 503 | The host is closed for maintenance. It opens again by itself. |
 | `connection_ended` | 401 | The sealed connection has ended. |
 | `end_to_end` | 409 | The host cannot open these docs. |
 | `gone_for_good` | 410 | This was deleted for good. |
@@ -188,6 +191,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `pick_not_allowed` | 403 |  |
 | `place_ended` | 401 | Your time in this instance is over. Ask an admin. |
 | `read_only` | 403 | You can only read here. |
+| `read_only_now` | 503 | The host is being worked on. You can read everything, and change things once it is done. |
 | `result_gone` | 410 | The result of this job is not kept any more. |
 | `role_too_low` | 403 | Your role is not high enough for this. |
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |

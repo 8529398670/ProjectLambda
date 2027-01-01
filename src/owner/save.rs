@@ -334,9 +334,17 @@ pub( super ) fn read_signature( text: &str ) -> Result<Vec<u8> , Failure> {
 ///
 /// `bad_input` if it is not one.
 pub( crate ) fn read_id( input: &Input ) -> Result<Uuid , Failure> {
-	input.text( "id" )?
-		.parse()
-		.map_err( |_| Failure::bad_input( "id" , "An ID must be a UUID in lowercase." ) )
+	read_id_of( input , "id" )
+}
+
+/// The same of any field.
+///
+/// # Errors
+///
+/// `bad_input` if it is not one.
+pub( crate ) fn read_id_of( input: &Input , name: &str ) -> Result<Uuid , Failure> {
+	let wrong = |_| Failure::bad_input( name , "An ID must be a UUID in lowercase." );
+	input.text( name )?.parse().map_err( wrong )
 }
 
 /// Reads something that only a browser can open, so its form is all there is to check.

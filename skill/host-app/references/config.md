@@ -75,6 +75,8 @@ pages:
 | `color` | A color in quotes, such as `"#3478f6"` | Plain |
 | `description` | One line for the home screen | None |
 | `listed` | Whether it is on the home screen | `true` |
+| `links` | Other links to show with it on the home screen, by name, such as `Repo: https://example.com/repo` or `Board: /todo` | None |
+| `offline` | The most that can be done while the host is away: `edit`, `read` or `off`. The instance and each collection can allow less | `edit` |
 | `instances` | Who has the app, by the short names of the instances | `add-app` puts in the first one |
 | `lambdas` | More lambdas that belong to it | Those of its pages |
 | `clients` | Parts of it that run elsewhere, such as a browser extension, by name. Each has `origins`, `collections` and `lambdas`: see [scripts](scripts.md#an-app-that-runs-elsewhere) | None |

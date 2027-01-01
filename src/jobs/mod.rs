@@ -130,6 +130,8 @@ pub struct Settings {
 	pub note_size: u64 ,
 	/// The longest that any job can run.
 	pub longest: Duration ,
+	/// How long private ones can go on when all have to stop for a while.
+	pub private_wait: Duration ,
 	pub space: Space ,
 	/// Says when there can be no private jobs.
 	pub door: Arc<Door> ,
@@ -177,6 +179,8 @@ struct Queue {
 	is_open: bool ,
 	/// When every job has to have ended, once the host stops.
 	ends: Option<Instant> ,
+	/// Since when the jobs rest because of maintenance, by both clocks.
+	rests: Option<( Instant , Timestamp )> ,
 	/// The next one first.
 	waiting: Vec<Arc<Job>> ,
 	running: Vec<Arc<Job>> ,
@@ -896,9 +900,18 @@ impl Jobs {
 		if !queue.is_open || queue.ends.is_some() || queue.running.len() >= MOST_RUNNING {
 			return None;
 		}
+		let is_resting = self.people.maintenance_now().is_some();
+		// The owner can look whether everything works, and so start something new.
+		let is_look = |job: &Job| {
+			let record = job.lock();
+			let is_by_hand = record.alone.is_none() && record.key.is_none();
+			job.is_owner
+				&& is_by_hand && queue.rests.is_some_and( |( _ , at )| record.created_at >= at )
+		};
 		let is_free = |job: &Arc<Job>| {
 			let own = queue.running.iter().filter( |other| other.account == job.account ).count();
-			!queue.full.contains( &job.instance.id )
+			( !is_resting || is_look( job ) )
+				&& !queue.full.contains( &job.instance.id )
 				&& !job.rests() && ( job.is_owner || own < job.most_running.saturating_sub( 1 ).max( 1 ) )
 		};
 		let at = queue.waiting.iter().position( is_free )?;
@@ -934,6 +947,12 @@ impl Jobs {
 				return true;
 			}
 		}
+		if let ( Some( Why::HostStops ) , is_told ) = job.live.why()
+			&& ( is_told || result.is_err() )
+			&& self.go_on_later( job )
+		{
+			return true;
+		}
 		let end = match ( job.live.why() , result ) {
 			( ( Some( Why::Cancel ) , is_told ) , result ) if is_told || result.is_err() => {
 				End::Cancelled
@@ -946,6 +965,51 @@ impl Jobs {
 		};
 		self.close( job , end , found.ok().map( |found| found.lambda.keep_results ) );
 		false
+	}
+
+	/// Has the jobs rest while the host is maintained, and go on afterwards. Private ones have
+	/// longer, as before an update.
+	pub( crate ) fn look_at_maintenance( &self ) {
+		let is_on = self.people.maintenance_now().is_some();
+		let mut queue = self.lock();
+		if !is_on {
+			queue.rests = None;
+			return;
+		}
+		let now = ( Instant::now() , Timestamp::now() );
+		let ( since , at ) = *queue.rests.get_or_insert( now );
+		for job in &queue.running {
+			let record = job.lock();
+			let is_asked = job.live.why().0.is_some();
+			let is_late = !record.is_keyed || since.elapsed() >= self.settings.private_wait;
+			if is_late && !is_asked && record.created_at < at {
+				job.live.ask_to_stop( Why::HostStops , STOP_WAIT );
+			}
+		}
+	}
+
+	/// Puts a job that stopped for maintenance back in the line. It gives false if the host itself
+	/// stops, or somebody cancelled it.
+	fn go_on_later( &self , job: &Arc<Job> ) -> bool {
+		if self.is_stopping() {
+			return false;
+		}
+		let mut record = job.lock();
+		( record.state , record.is_first ) = ( State::Waiting , true );
+		drop( record );
+		// Before it is in the line, where it can begin at once.
+		if let Err( error ) = self.save_waiting( job ) {
+			log!( "[error] {} job is not saved: {error:#}" , job.live.id );
+		}
+		let mut queue = self.lock();
+		if queue.ends.is_some() || job.live.why().0 != Some( Why::HostStops ) {
+			return false;
+		}
+		job.live.go_on_later();
+		queue.running.retain( |other| other.live != job.live );
+		let at = queue.waiting.partition_point( |other| other.lock().is_first );
+		queue.waiting.insert( at , Arc::clone( job ) );
+		true
 	}
 
 	/// Saves once more that a job waits, unless it has ended.
@@ -1441,6 +1505,7 @@ fn sweep_often( jobs: &Weak<Jobs> , gone: &Receiver<()> ) {
 		if let Some( jobs ) = jobs.upgrade() {
 			let done = caught( || {
 				jobs.save_ends();
+				jobs.look_at_maintenance();
 				jobs.look_for_room();
 				Ok( () )
 			});

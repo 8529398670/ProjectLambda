@@ -102,7 +102,12 @@ const Waiting = {
 		if ( !this.isHere || Page.current?.link ) return;
 		await this.load();
 		this.show();
-		if ( !Away.isAway && this.due().length > 0 ) this.sendSoon();
+		if ( !this.isHeld && this.due().length > 0 ) this.sendSoon();
+	},
+
+	// isHeld says whether nothing can be sent now: the host is away, or takes no changes.
+	get isHeld() {
+		return Away.isAway || Maintenance.isOn;
 	},
 
 	offline() {
@@ -150,7 +155,7 @@ const Waiting = {
 			const same = this.entries.get( once );
 			if ( same ) return same.changes.map( ( { id } ) => ( { id , ...same.state !== "asks" && { waiting: true } } ) );
 			await this.remember( page , entry );
-			if ( mustWait || Away.isAway || this.isBehind( entry ) ) return this.hand( page , entry );
+			if ( mustWait || this.isHeld || this.isBehind( entry ) ) return this.hand( page , entry );
 			const written = this.write( entry );
 			for ( let left = this.AGAIN; ; left-- ) {
 				try {
@@ -159,6 +164,11 @@ const Waiting = {
 					return results;
 				} catch ( found ) {
 					let error = found;
+					// Nothing was done, and it goes once the maintenance is over.
+					if ( Maintenance.heard( error ) ) {
+						await written;
+						return this.hand( page , entry );
+					}
 					try {
 						if ( await this.hasIt( page , entry , error ) ) {
 							await this.checkSaved( page , entry );
@@ -450,7 +460,7 @@ const Waiting = {
 	async isLate( page , collection ) {
 		const waits = () => this.waitsIn( page , collection );
 		if ( !waits() || Away.isAway ) return waits();
-		if ( this.restUntil < Date.now() ) {
+		if ( this.restUntil < Date.now() && !this.isHeld ) {
 			clearTimeout( this.timer );
 			await Promise.race( [ this.send().catch( () => {} ) , this.rest( this.PATIENCE ) ] );
 		}
@@ -540,6 +550,7 @@ const Waiting = {
 
 	sendSoon( wait = 0 ) {
 		clearTimeout( this.timer );
+		if ( Maintenance.isOn ) return;
 		const rest = Math.max( wait , this.restUntil - Date.now() );
 		this.timer = setTimeout( () => this.send().catch( ( error ) => console.error( error ) ) , rest );
 	},
@@ -548,7 +559,7 @@ const Waiting = {
 	send() {
 		this.isAgain = true;
 		this.sending ??= navigator.locks.request( this.NAME , async () => {
-			while ( this.isAgain && !Away.isAway ) {
+			while ( this.isAgain && !this.isHeld ) {
 				this.isAgain = false;
 				await this.load();
 				await this.sendAll();
@@ -557,7 +568,7 @@ const Waiting = {
 			this.sending = null;
 			this.pages.clear();
 			// Something came after the last look.
-			if ( this.isAgain && !Away.isAway ) this.sendSoon();
+			if ( this.isAgain && !this.isHeld ) this.sendSoon();
 			// Others look again after that, and would answer for ever if nothing happened.
 			if ( this.hasNews ) this.tell(); else this.show();
 			this.hasNews = false;
@@ -589,7 +600,7 @@ const Waiting = {
 		const stopped = new Set();
 		for ( ;; ) {
 			const due = this.due( stopped );
-			if ( due.length === 0 || Away.isAway ) return;
+			if ( due.length === 0 || this.isHeld ) return;
 			const [ first ] = due;
 			const part = [];
 			let count = 0;
@@ -614,6 +625,8 @@ const Waiting = {
 					if ( !await Away.check() ) await this.rest( Math.min( this.PATIENCE * 2 ** lost++ , this.LONGEST ) );
 					continue;
 				}
+				// The host takes nothing now. All of it goes once that is over.
+				if ( Maintenance.heard( error ) ) return;
 				// Nobody is signed in any more, or somebody else. It goes on when the person is back.
 				// An answer that makes no sense stops only its own page too.
 				const isSense = error instanceof HostError;

@@ -164,6 +164,15 @@ impl Live {
 		self.tell_state( &mut inner , None );
 	}
 
+	/// Puts it back to waiting after the host had it stop, with all its time for the next run.
+	pub( super ) fn go_on_later( &self ) {
+		let mut inner = self.lock();
+		( inner.why , inner.is_told , inner.ends ) = ( None , false , None );
+		inner.state = State::Waiting;
+		self.stop.forget();
+		self.tell_state( &mut inner , None );
+	}
+
 	pub( super ) fn end( &self , state: State , code: Option<&str> ) {
 		let mut inner = self.lock();
 		inner.state = state;

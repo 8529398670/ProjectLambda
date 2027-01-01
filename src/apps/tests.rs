@@ -227,8 +227,19 @@ fn every_mistake_in_an_app_names_its_line() {
 		( &format!( "{page}\nname: A\ncolor: #3478f6" ) , "line 3: color must be a color in quotes" ) ,
 		( &format!( "{page}\nname: A\ncolor: red" ) , "line 3: color must be a color in quotes" ) ,
 		( &format!( "{page}\nname: A\nlisted: maybe" ) , "line 3: listed must be true or false" ) ,
-		( &format!( "{page}\nname: A\noffline: read" ) , "line 3: offline is not supported yet" ) ,
-		( &format!( "{page}\nname: A\nlinks: []" ) , "line 3: links is not supported yet" ) ,
+		(
+			&format!( "{page}\nname: A\noffline: always" ) ,
+			"line 3: offline must be edit, read or off" ,
+		) ,
+		( &format!( "{page}\nname: A\nlinks: []" ) , "line 3: links must have keys" ) ,
+		(
+			&format!( "{page}\nname: A\nlinks: {{Board: 'javascript:alert(1)'}}" ) ,
+			"line 3: links.Board must be an address" ,
+		) ,
+		(
+			&format!( "{page}\nname: A\nlinks: {{Board: //b.test}}" ) ,
+			"links.Board must be an address" ,
+		) ,
 		( &format!( "{page}\nname: A\ninstances: []" ) , "line 3: instances must name at least one" ) ,
 		( &format!( "{page}\nname: A\ninstances:" ) , "line 3: instances must name at least one" ) ,
 		( &format!( "{page}\nname: A\ninstances:\n- lab" ) , "line 4: there is no instance" ) ,
