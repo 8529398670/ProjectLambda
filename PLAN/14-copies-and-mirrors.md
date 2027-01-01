@@ -83,7 +83,7 @@ A merge makes two things of the same kind into one. One of them stays, and the n
 | --- | --- |
 | Two of the [owner’s own accounts](07-people-and-permissions.md#the-owners-own-accounts) | Docs, files, groups, shares and settings go to the one that stays. If they are in different instances, everything moves there first |
 | Two people’s sign-ins, for someone who is there twice | One sign-in stays, with its devices, passkeys and recovery key, and gets the places of the other in every instance. Where both have a place, the two accounts become one. The sessions and devices of the other end |
-| Two instances | People, groups, docs, files and apps go over. Collections with the same name become one, with the settings of the one that stays, and each doc keeps its [mode](10-encryption.md#data-keys-and-e2ee). Someone who was in both has one account afterwards |
+| Two instances | People, groups, docs, files and apps go over. Collections with the same name become one, with the settings of the one that stays, and each doc keeps its [mode](10-encryption.md#data-keys-and-e2ee). Someone who was in both has one account afterwards. Everybody of the one that goes is a group of their own in the other, so nobody sees more than before. This cannot be taken apart. The empty instance stays until the owner removes it |
 | Two groups | Members and docs come together. What others shared with the group that went stays with the people who were in it. Groups of two instances are [moved](#moving-a-group) first |
 
 - **A preview first**, as for every move: what goes over, what is left out and why, and who gets to see what they could not see before.

@@ -75,11 +75,9 @@ impl Carrying {
 		let ( from , to ) = self
 			.people
 			.two_places( owner::read_id_of( input , "from" )? , owner::read_id_of( input , "to" )? )?;
-		if group == lists::everyone_of( from.id ) {
-			let problem = "Everybody in an instance is no group that can move.";
-			return Err( Failure::not_possible( problem ).into() );
-		}
 		let ( name , list ) = from.database.view( |tx| group_in( tx , group ) )?;
+		// Everybody here is an ordinary group there, which has the name of the instance.
+		let name = if group == lists::everyone_of( from.id ) { from.name() } else { name };
 		let mut picked = BTreeMap::new();
 		for one in input.objects( "members" )? {
 			let place = match one.text( "place" )? {
@@ -148,6 +146,10 @@ impl Carrying {
 		let instance =
 			instance.ok_or_else( || Failure::not_found( "There is no such instance." ) )?;
 		let all = instance.database.view( lists::groups_with_members )?;
+		let everyone = lists::everyone_of( instance.id );
+		let everyone = instance
+			.database
+			.view( |tx| Ok( group_in( tx , everyone ).is_ok().then_some( everyone ) ) )?;
 		let all = all.into_iter().filter( |( id , .. )| *id != lists::everyone_of( instance.id ) );
 		let all = all.map( |( id , name , members )| {
 			let members = members.into_iter().map( Json::from ).collect();
@@ -157,7 +159,10 @@ impl Carrying {
 				( "members" , Json::List( members ) ) ,
 			])
 		});
-		Ok( Json::object( [ ( "items" , Json::List( all.collect() ) ) ] ) )
+		Ok( Json::object( [
+			( "items" , Json::List( all.collect() ) ) ,
+			( "everyone" , everyone.map_or( Json::Null , Json::from ) ) ,
+		]))
 	}
 
 	/// The apps of an instance that are limited to a group of another one.

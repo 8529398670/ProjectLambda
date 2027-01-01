@@ -59,7 +59,7 @@ async function before() {
 
 // open starts the program of a tree on a data folder, signs in with the recovery key, does the
 // work and stops it. `at` is how often the folder was opened before.
-async function open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved } , at , work ) {
+async function open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged } , at , work ) {
 	const { TestHost , Tunnel , freePort } = await import( path.join( tree , "tests/browser/host.js" ) );
 	const { Client } = await import( path.join( tree , "tests/browser/client.js" ) );
 	const host = new TestHost();
@@ -121,6 +121,10 @@ async function open( tree , data , { recovery , other , safer , scripts , bell ,
 			const problem = differs( of( site.seen ) , of( found ) );
 			check( "what is public is there" , !problem , problem );
 		}
+		if ( merged ) {
+			const problem = differs( merged.seen , await lookAtMoved( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , merged ) );
+			check( "somebody who was merged has everything" , !problem , problem );
+		}
 		// Up to version 139 these tests could not follow somebody who moved.
 		if ( moved && client.Carrying ) {
 			const problem = differs( moved.seen , await lookAtMoved( await Client.open( host.address , `http://127.0.0.1:${host.port}` ) , moved ) );
@@ -169,9 +173,9 @@ async function test( name , old ) {
 	const data = await mkdtemp( path.join( tmpdir() , "kept-" ) );
 	try {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
-		const { recovery , accounts = [] , other , safer , scripts , bell , schedules , incoming , clients , site , moved , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
+		const { recovery , accounts = [] , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
-		const after = await open( root , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved } , 0 , async ( client , page ) => {
+		const after = await open( root , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged } , 0 , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			if ( people ) {
 				const problem = differs( people.seen , await lookAtPeople( client , people.instance ) );
@@ -195,7 +199,7 @@ async function test( name , old ) {
 			return look( client , page , accounts );
 		});
 		// Two shells do not fit into one process.
-		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , site , moved , after } ) );
+		await writeFile( path.join( data , "after.json" ) , JSON.stringify( { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged , after } ) );
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
@@ -205,8 +209,8 @@ async function test( name , old ) {
 
 // goBack opens with the program before what this one wrote, and goes on with it.
 async function goBack( tree , data ) {
-	const { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , site , moved , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
-	await open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved } , 1 , async ( client , page ) => {
+	const { name , recovery , accounts , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged , after } = JSON.parse( await readFile( path.join( data , "after.json" ) , "utf8" ) );
+	await open( tree , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged } , 1 , async ( client , page ) => {
 		// Up to version 103 there was one account only. With several, it opens any of them.
 		const hasOthers = client.addAccount !== undefined;
 		if ( !hasOthers && accounts.length > 0 ) return check( `${name} with the program before: it opens` , page.me.id !== undefined );

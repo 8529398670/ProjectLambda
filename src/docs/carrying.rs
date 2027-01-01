@@ -621,6 +621,10 @@ impl Writer<'_> {
 				return Err( Failure::changed( Some( old.revision ) ).into() );
 			}
 			meta.list = under;
+			if under.is_none() && !route.is_copy {
+				let id = ( meta.owner , to , doc );
+				super::share_again::note( from , self.tx , id , old.list.context( "no list" )?.list )?;
+			}
 		}
 		if !meta.is_gone_for_good() {
 			self.tx.put( DOC_IDS , &id_place( self.instance , to , &meta.id ) , &doc )?;

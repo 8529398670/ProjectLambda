@@ -182,8 +182,8 @@ const Carrying = {
 	},
 
 	// start moves somebody to another instance, as the owner. `preview` is what they saw of it.
-	async start( { account , to , role , picks = [] } , { into , preview , went = [] } ) {
-		return Transport.send( "carry.start" , { account , to , role , picks , into , preview , went: await this.wentTo( "account" , account , into , went ) } );
+	async start( { account , to , role , picks = [] , joins = false } , { into , preview , went = [] } ) {
+		return Transport.send( "carry.start" , { account , to , role , picks , joins , into , preview , went: await this.wentTo( "account" , account , into , went ) } );
 	},
 
 	// startGroup does the same for a group. Whoever moves with it goes after it, each with a role there.

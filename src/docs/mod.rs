@@ -23,6 +23,7 @@ mod reader;
 mod reseal;
 mod rights;
 mod sealed;
+mod share_again;
 mod shares;
 mod sharing;
 mod take_in;
@@ -462,6 +463,8 @@ impl Docs {
 			( "groups.join_due" , true , Self::join_due ) ,
 			( "groups.part" , true , Self::part_groups ) ,
 			( "groups.parted" , true , Self::parted_groups ) ,
+			( "docs.shared_before" , false , Self::shared_before ) ,
+			( "docs.forget_before" , true , Self::forget_before ) ,
 			( "groups.list" , false , Self::list_groups ) ,
 			( "groups.move" , true , Self::move_to_group ) ,
 			( "groups.rename" , true , Self::rename_group ) ,

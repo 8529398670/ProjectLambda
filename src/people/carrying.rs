@@ -11,6 +11,7 @@ use serde::{ Deserialize , Serialize };
 use super::invites::read_role;
 use super::joining::read_uuid;
 use super::leaving::{ Gone , any_account };
+use super::roles::Role;
 use super::sessions::still_signed_in;
 use super::start_over::accounts_of;
 use super::{ Account , Instance , People , SignedText , read_person };
@@ -122,8 +123,13 @@ impl People {
 			return Err( Failure::not_possible( "This person is there already." ).into() );
 		}
 		let there = accounts_of( tx , found.account.person )?;
-		let there = there.into_iter().find( |( _ , one )| !is_own && one.instance == to );
-		let role = read_role( input.optional_text( "role" )? )?.to_string();
+		// The owner can have several in one place, and says if this one joins the one that is there.
+		let joins = !is_own || input.flag( "joins" )?;
+		let there = there.into_iter().find( |( _ , one )| joins && one.instance == to );
+		let wanted = input.optional_text( "role" )?;
+		// Only the owner's own accounts can have the owner's role.
+		let is_owners = is_own && wanted == Some( Role::Owner.as_str() );
+		let role = if is_owners { Role::Owner } else { read_role( wanted )? }.to_string();
 		Ok( Mover {
 			account: found.id ,
 			from: found.account.instance ,
@@ -133,6 +139,19 @@ impl People {
 			role: there.as_ref().map_or( role , |( _ , one )| one.role.clone() ) ,
 			there: there.map( |( id , _ )| id ) ,
 		})
+	}
+
+	/// The account that somebody has in an instance, by one that they have or had anywhere.
+	pub( crate ) fn there_of( tx: &Tx , account: Uuid , instance: Uuid ) -> Result<Option<Uuid>> {
+		let Some( known ) = any_account( tx , account )? else { return Ok( None ) };
+		if let Some( newest ) = crate::carry::newest_of( tx , account )?
+			&& tx.get::<Account>( ACCOUNTS , newest.as_bytes() )?
+				.is_some_and( |one| one.instance == instance )
+		{
+			return Ok( Some( newest ) );
+		}
+		let there = accounts_of( tx , known.person )?;
+		Ok( there.into_iter().find( |( _ , one )| one.instance == instance ).map( |( id , _ )| id ) )
 	}
 
 	/// Two instances between which something can go.

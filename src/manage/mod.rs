@@ -49,7 +49,7 @@ pub struct Manage {
 type Do = fn( &Manage , &Call , &Input ) -> Result<Json>;
 
 /// Every verb with whether it changes something.
-const VERBS: [ ( &str , bool , Do ); 63 ] = [
+const VERBS: [ ( &str , bool , Do ); 64 ] = [
 	( "activity.list" , false , Manage::activity ) ,
 	( "alerts.show" , false , |manage , _ , _| Ok( manage.alerts.show() ) ) ,
 	( "alerts.test" , true , |manage , _ , _| Ok( manage.alerts.test() ) ) ,
@@ -85,6 +85,7 @@ const VERBS: [ ( &str , bool , Do ); 63 ] = [
 	( "imports.waiting" , false , Manage::waiting_docs ) ,
 	( "instances.all" , false , Manage::all_instances ) ,
 	( "instances.make" , true , Manage::make_instance ) ,
+	( "instances.bring_apps" , true , Manage::bring_apps ) ,
 	( "instances.remove" , true , Manage::remove_instance ) ,
 	( "instances.rename" , true , Manage::rename_instance ) ,
 	( "keys.confirm" , true , Manage::confirm_keys ) ,

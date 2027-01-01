@@ -805,6 +805,27 @@ group_merge:
   apart: Take apart
   apart_question: "{name} gets its docs back, also what was changed since. Whoever only came with it is no longer in this group."
 
+instance_merge:
+  heading: Merge into another instance
+  into: The instance that stays
+  help: "Everybody and everything in {name} goes to the instance that you pick. First you see what will happen."
+  goes: "{people} people go to {into}, with {docs} docs, files, old copies and the trash. Whoever is there already has all of it together."
+  group: "Every group comes along. Everybody in {name} is in a group called {name} there."
+  roles: "Whoever is new in {into} is a user there, or a viewer if they were one. You can change that on the People screen."
+  single: "Docs that somebody shared themself, or that everybody could see, go with their owner. Others have them again once the owner opens the host there and says yes to one question."
+  apps: "These apps are added to {into}, for the same people as here: {names}."
+  browsers: "What is end-to-end goes over while the person it belongs to has the host open in a browser. Until then they go on working where they are."
+  final: "You cannot take this apart again. {name} stays, with its settings and without people, until you remove it."
+  started: "It has begun. The People screen shows how far it is."
+  some_left: "It has begun, but these could not go: {names}. Merge again to try them once more."
+
+share_again:
+  heading: Share these docs again?
+  body: "Docs of yours came here from another instance, and only you have them now. These people had them too and are here."
+  part: "{count} docs: {names}."
+  read: "{name} (can read)"
+  change: "{name} (can make changes)"
+
 union:
   heading: Make them one with somebody else
   help: "For somebody who is here twice. {name} goes, and the person that you pick has everything of both. First you see what will happen."
@@ -1651,6 +1672,7 @@ activity:
   did_imports_take: Took in an import
   did_invite: Made an invite
   did_invites_make: Made an invite
+  did_instances_bring_apps: Added the apps of one instance to another one
   did_instances_make: Made an instance
   did_instances_remove: Removed an instance
   did_instances_rename: Renamed an instance

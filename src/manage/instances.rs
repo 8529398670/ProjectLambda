@@ -95,6 +95,24 @@ impl Manage {
 		Ok( Json::object( [ ( "instance" , made.to_json() ) , ( "left_out" , problems.into() ) ] ) )
 	}
 
+	/// Has the apps of one instance be in another one too, for the same people, before one goes into
+	/// the other. It says what is wrong with those that cannot.
+	pub( super ) fn bring_apps( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let ( from , to ) = ( self.living( input , "from" )? , self.living( input , "to" )? );
+		let there: Vec<_> =
+			self.apps().in_instance( to.id ).into_iter().map( |( id , .. )| id ).collect();
+		let mut problems = Vec::new();
+		for ( id , .. ) in self.apps().in_instance( from.id ) {
+			if there.contains( &id ) {
+				continue;
+			}
+			// Before anybody can open it there.
+			self.people().limit_like( id , from.id , to.id )?;
+			problems.extend( self.apps().change_instances( id , &to , true )?.err() );
+		}
+		Ok( Json::object( [ ( "left_out" , problems.into() ) ] ) )
+	}
+
 	pub( super ) fn rename_instance( &self , _: &Call , input: &Input ) -> Result<Json> {
 		let instance = self.living( input , "id" )?;
 		self.people().rename_instance( &instance , &read_name( input )? )?;

@@ -17,11 +17,11 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" , "security" , "merge" , "union" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
-const Shell = { main: "" };
+const Shell = { main: "" , open: async () => {} };
 // Whoever is asked here says yes.
 const Ask = { show: async () => true };
 const Frame = { ASKED: "asked" };
@@ -62,7 +62,7 @@ Page.openAccount = async ( account ) => {
 	await Picks.take( page.me.id , page.pick );
 	return page;
 };
-return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying };` );
+return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying , Merge , Union };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.

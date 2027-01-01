@@ -319,7 +319,7 @@ impl People {
 		self.database.update( |tx| {
 			if rights_of( tx , app , from )?.is_limited {
 				let rights = Rights { is_limited: true , ..Rights::default() };
-				tx.put( APP_RIGHTS , &place_of( app , to ) , &rights )?;
+				tx.replace( APP_RIGHTS , &place_of( app , to ) , &rights )?;
 			}
 			Ok( () )
 		})

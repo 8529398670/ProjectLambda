@@ -906,6 +906,8 @@ const Sharing = {
 			await Copies.keepUp().catch( ( error ) => console.error( error ) );
 			await Carrying.keepUp( page ).catch( ( error ) => console.error( error ) );
 			await Union.keepUp().catch( ( error ) => console.error( error ) );
+			// The question can stand for long, and nothing waits for it.
+			ShareAgain.keepUp( page ).catch( ( error ) => console.error( error ) );
 			if ( !switches ) return;
 			await Switching.run( page );
 			await Picks.tidy( page );

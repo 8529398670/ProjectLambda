@@ -346,6 +346,8 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "groups.join_due" , json!( { "id": doc } ) ) ,
 		( "groups.part" , json!( { "id": doc } ) ) ,
 		( "groups.parted" , json!( { "id": doc } ) ) ,
+		( "docs.shared_before" , json!( {} ) ) ,
+		( "docs.forget_before" , json!( { "uuid": doc } ) ) ,
 		(
 			"groups.move" ,
 			json!( {

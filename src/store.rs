@@ -186,6 +186,8 @@ pub const STANDS: Bucket = Bucket( "stands" );
 pub const GROUPS_JOINED: Bucket = Bucket( "groups_joined" );
 /// The docs that came from such a group, by the group, the collection and the doc.
 pub const GROUP_DOCS: Bucket = Bucket( "group_docs" );
+/// Who had a doc in the instance that it came from, by its owner and the doc.
+pub const SHARED_BEFORE: Bucket = Bucket( "shared_before" );
 /// What `DOC_CHANGES` is for docs under a list, by the list, the collection and the number.
 pub const LIST_CHANGES: Bucket = Bucket( "list_changes" );
 /// How often somebody came to a list.
@@ -390,7 +392,7 @@ pub const HOST_BUCKETS: [ Bucket; 80 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 55 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 56 ] = [
 	CARRIED ,
 	OFFERED ,
 	COLLECTIONS ,
@@ -434,6 +436,7 @@ pub const INSTANCE_BUCKETS: [ Bucket; 55 ] = [
 	STANDS ,
 	GROUPS_JOINED ,
 	GROUP_DOCS ,
+	SHARED_BEFORE ,
 	LIST_CHANGES ,
 	LIST_NUMBERS ,
 	LOST ,

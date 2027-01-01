@@ -7,7 +7,7 @@ const InstanceList = {
 		await Called.hearPlaces( items );
 		const rows = items.map( ( one ) => {
 			const own = accounts.filter( ( { instance } ) => instance.id === one.id );
-			return Build.row( { icon: "buildings" , name: one.name , details: [ this.holds( one ) ] , open: () => Manage.enter( () => this.one( one , own , items.length > 1 ) ) } );
+			return Build.row( { icon: "buildings" , name: one.name , details: [ this.holds( one ) ] , open: () => Manage.enter( () => this.one( one , own , items.length > 1 , InstanceMerge.of( one , items , accounts ) ) ) } );
 		});
 		const add = Build.button( Text.get( "instances.add" ) , () => Manage.enter( () => this.add( items , accounts ) ) , "btn-primary" );
 		return [ Build.card( "" , Build.line( Text.get( "instances.body" ) , "mb-3" ) , Build.rows( rows , "" ) , Build.buttons( add ) ) ];
@@ -36,7 +36,7 @@ const InstanceList = {
 		return Build.select( PeopleList.ROLES.map( ( role ) => [ role , PeopleList.roleName( role ) ] ) , value );
 	},
 
-	async one( one , own , canRemove ) {
+	async one( one , own , canRemove , merge = null ) {
 		const name = this.name( one.name );
 		const rename = this.form( Text.get( "instances.name" ) , Text.get( "editor.save" ) , async () => {
 			await Transport.send( "instances.rename" , { id: one.id , name: name.value } );
@@ -62,7 +62,7 @@ const InstanceList = {
 		const said = Text.get( canRemove ? "instances.remove_help" : "instances.only_one" , { people: one.people , docs: one.docs } );
 		const people = Build.card( Text.get( "people.heading" ) , Build.line( Text.get( "people.body" ) , "" ) , Build.buttons( Build.button( Text.get( "people.link" ) , () => PeopleList.open( one.id ) ) ) );
 		const groups = canRemove && await CarryGroup.of( one );
-		return [ one.name , rename , people , accounts , groups , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
+		return [ one.name , rename , people , accounts , groups , merge , Build.card( Text.get( "instances.remove_heading" ) , Build.line( said , "" ) , remove && Build.buttons( remove ) ) ];
 	},
 
 	add( instances , accounts ) {
