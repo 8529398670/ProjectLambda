@@ -1,6 +1,7 @@
 // The tests of what a page hears by itself, for docs of both modes.
 import { expect , frameOf , test , another } from "./fixtures.js";
 import { answering , make , openApp , read , run , settle , share , together } from "./share.js";
+import { comeBack , goAway } from "./waiting.js";
 
 const usual = ( isReadable ) => `new_docs: {encryption: ${isReadable ? "host-readable" : "end-to-end"}}`;
 const set = ( frame , id , title ) => run( frame , ( id , title ) => host.docs.set( "cards" , id , { title } ).then( () => "" ) , id , title );
@@ -21,6 +22,23 @@ const heard = ( frame ) => frame.evaluate( () => window.heard );
 const isStreaming = ( page ) => expect.poll( () => page.evaluate( () => Live.id !== null ) ).toBe( true );
 
 export function liveTests( isReadable ) {
+	test( "what was read without a connection is read again" , async ( { owner , browser , host } ) => {
+		await together( { owner , browser , host , isReadable } , "Abe" , async ( { page , mine , theirs , other } ) => {
+			await make( mine , "away" );
+			await answering( owner , "yes" , () => share( mine , "away" , [ { account: other , can: "change" } ] ) );
+			await watch( theirs , "away" );
+			await expect.poll( () => seen( theirs ) ).toBe( "away" );
+			await isStreaming( page );
+			await goAway( page );
+			expect( await set( mine , "away" , "newer" ) ).toBe( "" );
+			// The word of a change still comes through here, while nothing can be read any more.
+			await page.waitForTimeout( 1500 );
+			expect( await seen( theirs ) ).toBe( "away" );
+			await comeBack( page );
+			await expect.poll( () => seen( theirs ) ).toBe( "newer" );
+		});
+	});
+
 	test( "a change shows on the other screen by itself" , async ( { owner , browser , host } ) => {
 		await together( { owner , browser , host , isReadable } , "Ada" , async ( { page , mine , theirs , other } ) => {
 			await make( mine , "live" );
