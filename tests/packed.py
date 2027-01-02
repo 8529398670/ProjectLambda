@@ -67,6 +67,11 @@ def of_test( app ):
 	requests += [ { "verb": "docs.set" , "input": change } ]
 	given = { "lambda": "lambdas/docs" , "input": { "requests": requests } , "docs": [ docs ] }
 	read , changed = app.send( "lambdas.call" , given )[ "answers" ]
+	# The same in WebAssembly and in JavaScript, each with a change that says what it was.
+	others = {}
+	for name in ( "docs-wasm" , "docs-js" ):
+		given = { "lambda": f"lambdas/{name}" , "input": { "requests": requests } , "docs": [ docs ] }
+		others[ name ] = [ one[ "status" ] for one in app.send( "lambdas.call" , given )[ "answers" ] ]
 	put = { "collection": "cards" , "doc": "milk" , "name": "a.txt" , "type": "text/plain" }
 	steps = [ { "put": put , "text": "A line of text.\n" , "times": 50_000 } ]
 	given = { "lambda": "lambdas/files" , "input": { "steps": steps } , "docs": [ docs ] }
@@ -86,6 +91,7 @@ def of_test( app ):
 		"around": app.call( "echo" )[ "around" ] ,
 		"read": read[ "result" ][ "data" ] ,
 		"changed": changed[ "result" ][ "revision" ] ,
+		"others": check( "WebAssembly and JavaScript" , others , { name: [ 200 , 200 ] for name in others } ) ,
 		"files": got ,
 		"errors": { name: code_of( { "error": error } ) for name , error in errors.items() } ,
 		"left": app.call( "play" , stdout='{"result": 1}' , leave=1000 ) ,

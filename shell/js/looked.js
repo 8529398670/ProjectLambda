@@ -94,7 +94,7 @@ class Looked {
 	// `from` is a Copy or Seen.
 	constructor( from , collection , account ) {
 		// `made` has what the changes gave, by ID, and null for a doc that is gone.
-		Object.assign( this , { from , collection , account , made: new Map() , lists: from.lists } );
+		Object.assign( this , { from , collection , account , made: new Map() , lists: from.lists , mirrored: from.mirrored } );
 		// Of what the host can read, only docs that somebody looked at are here.
 		this.isComplete = from instanceof Copy && from.position !== "";
 	}

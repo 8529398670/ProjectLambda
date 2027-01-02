@@ -16,9 +16,9 @@ const WAITS = 3000;
 
 // What a page can do that this browser kept. It has all of its files in it, so there is no
 // address for it to load anything from, or to send anything to.
-const policyOf = ( map ) => [
+const policyOf = ( map , wasm ) => [
 	"default-src 'none'",
-	`script-src data:${map && ` '${map}'`}`,
+	`script-src data:${map && ` '${map}'`}${wasm ? " 'wasm-unsafe-eval'" : ""}`,
 	"style-src data:",
 	"img-src data: blob:",
 	"media-src data: blob:",
@@ -89,7 +89,7 @@ function around( { searchParams } ) {
 	if ( map !== "" && !/^sha256-[A-Za-z0-9+/]{43}=$/.test( map ) ) return new Response( null , { status: 404 } );
 	return new Response( "<!doctype html><title></title>" , { headers: {
 		"content-type": "text/html; charset=utf-8",
-		"content-security-policy": policyOf( map ),
+		"content-security-policy": policyOf( map , searchParams.get( "wasm" ) === "true" ),
 		"referrer-policy": "no-referrer",
 		"x-content-type-options": "nosniff",
 	}});

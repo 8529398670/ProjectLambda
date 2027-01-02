@@ -42,9 +42,9 @@ fi
 ! touches '^skill/|^src/check/|^lib/|^tests/browser/(fixtures|host|fits|playwright\.config)\.js$' || echo "skill"
 
 parts=()
-! touches '^crates/(runner|guest|link)/|^docker/runner|^tests/apps/lambdas/' || parts+=( machines )
+! touches '^crates/(runner|guest|link|wasm|quickjs)/|^docker/runner|^tests/apps/lambdas/' || parts+=( machines )
 ! touches '^crates/(runner|guest|link)/|^docker/(runner|builder)' || parts+=( builds )
-! touches '^src/(runner|sandboxes|jobs|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/link/|^tests/browser/repo/lambdas/' \
+! touches '^src/(runner|sandboxes|jobs|lambdas|outside)|^src/web/(listener|lambdas|tests/)|^crates/(link|wasm|quickjs)/|^tests/browser/repo/lambdas/' \
 	|| parts+=( host )
 ! touches '^docker/|^crates/sites/|^src/(outside|repos|sites)/|^src/main\.rs$|^tests/(container\.py|sandbox\.sh)$' || parts+=( containers )
 ! touches '^docker/builder/|^src/releases/|^src/runner/firecracker|^tests/(images\.py$|apps/(bad-)?images/)' \

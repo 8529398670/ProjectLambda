@@ -61,7 +61,7 @@ const Frame = {
 			// The empty page around it comes from the service worker, and has the policy that the
 			// locked one takes over.
 			this.locked = null;
-			frame.src = `${SavedPages.WRAPPER}?${new URLSearchParams( { map: source.map } )}`;
+			frame.src = `${SavedPages.WRAPPER}?${new URLSearchParams( { map: source.map , wasm: source.wasm } )}`;
 			frame.addEventListener( "load" , () => {
 				if ( this.element !== frame ) return;
 				const inside = frame.contentDocument;

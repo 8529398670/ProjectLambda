@@ -32,6 +32,8 @@ pub struct Start<'a> {
 	pub has_dockerfile: bool ,
 	/// That image, once it is built.
 	pub image: Option<Uuid> ,
+	/// Whether it is WebAssembly or JavaScript, which needs no machine.
+	pub is_wasm: bool ,
 	/// The most memory it can use, in bytes.
 	pub memory: u64 ,
 	/// Whole processors.

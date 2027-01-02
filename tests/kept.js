@@ -215,7 +215,8 @@ async function test( name , old ) {
 		const [ code ] = await once( spawn( process.execPath , [ import.meta.filename , old , data ] , { stdio: "inherit" } ) , "exit" );
 		isGood &&= code === 0;
 	} finally {
-		await rm( data , { recursive: true } );
+		// On a busy machine something that the host began can still write there for a moment.
+		await rm( data , { recursive: true , maxRetries: 5 , retryDelay: 500 } );
 	}
 }
 

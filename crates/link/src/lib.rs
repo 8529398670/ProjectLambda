@@ -49,8 +49,9 @@ pub enum Open {
 	Control { commit: String , pass: Pass } ,
 	/// Frames to and from one virtual machine, which ends with this connection.
 	Sandbox { id: String , pass: Pass } ,
-	/// A tar file of this many bytes, to make a disk from. One `Reply` comes back.
-	Files { id: String , size: u64 , pass: Pass } ,
+	/// A tar file of this many bytes, to make a disk from. One `Reply` comes back. If it is a
+	/// lambda for the WebAssembly runner, it is compiled, and counts as a disk too.
+	Files { id: String , size: u64 , wasm: bool , pass: Pass } ,
 	/// The disk of an image. A `Reply` with its size comes back, and then its bytes.
 	Disk { id: String , pass: Pass } ,
 	/// Whether the runner works. One `Reply` comes back.
@@ -123,6 +124,9 @@ pub struct Start {
 	/// Whether it builds an image. Then the disk with the code has the `Dockerfile`, and the
 	/// system is the runner's own one for builds.
 	pub build: Option<Build> ,
+	/// Whether it is WebAssembly or JavaScript, which needs no machine. Then `memory` is what it
+	/// can have for itself, and it has no root disk, no scratch disk and one processor.
+	pub wasm: bool ,
 }
 
 /// The disks of a build. They stay until `Finish` or `Stop`.

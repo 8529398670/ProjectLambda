@@ -213,14 +213,14 @@ impl Part {
 	}
 }
 
-/// Sends the signal to end to one process.
+/// Sends one process the signal to end, or ends it at once.
 ///
 /// # Errors
 ///
 /// This user may not, or there is no such process.
-pub fn end( process: &str ) -> Result<()> {
+pub fn end( process: &str , at_once: bool ) -> Result<()> {
 	let process = Pid::from_raw( process.parse()? ).context( "0 is no process" )?;
-	Ok( kill_process( process , Signal::TERM )? )
+	Ok( kill_process( process , if at_once { Signal::KILL } else { Signal::TERM } )? )
 }
 
 /// Runs both until one ends or the container is stopped. The host ends first, because its last

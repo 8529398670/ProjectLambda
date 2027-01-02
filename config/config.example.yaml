@@ -29,6 +29,7 @@ sandboxes:
   used_for: 5m              # how long the sandbox of a warm lambda waits for the next call of the same person
   private_addresses: []     # addresses on the local network, or ranges such as 192.168.1.0/28, that lambdas can reach if they also list the site's name; all others there are refused
   own_address: https://one.one.one.one/cdn-cgi/trace  # where the host asks once an hour for its own public address, which lambdas with allowed_hosts: any must not reach
+wasm: {memory: 64MB}        # what a lambda gets that is a main.wasm or a main.js, unless it says something else
 builds:                     # how the images of lambdas with a Dockerfile are built, one at a time
   time: 10m                 # the longest that one takes
   download: 2GB             # the most that one downloads

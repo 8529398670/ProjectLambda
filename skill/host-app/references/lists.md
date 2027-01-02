@@ -162,6 +162,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `last_manager` | 409 | Somebody has to be left who manages this. Give that right to someone first. |
 | `lock_lost` | 409 | Another call can have taken the lock since. |
 | `lock_taken` | 409 | Another call has the lock. |
+| `mirrored` | 403 | This doc follows the one of somebody else. Make a copy of it to change that. |
 | `mirrors_off` | 403 | The owner has to switch on copies between instances for both people. |
 | `mode_not_allowed` | 403 | The owner did not allow the host to read this collection. |
 | `moving` | 503 | This is being moved to another place. Try again in a moment. |

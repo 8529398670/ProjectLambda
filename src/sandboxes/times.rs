@@ -211,6 +211,7 @@ mod tests {
 			package: "/dev/null".into() ,
 			stamp: ( Uuid( [ 2; 16 ] ) , None ) ,
 			has_dockerfile: false ,
+			is_wasm: false ,
 			memory: 1000 ,
 			cpu: 1 ,
 			scratch: 0 ,

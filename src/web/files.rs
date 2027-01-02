@@ -18,13 +18,12 @@ use regex::Regex;
 
 use super::Response;
 use super::headers::{
-	HOST_PREFIX , LIBRARY_PREFIX , SHELL_PAGES , SHELL_PREFIX , WORKER_PATH , shell_policy ,
+	Allowed , HOST_PREFIX , LIBRARY_PREFIX , SHELL_PAGES , SHELL_PREFIX , WORKER_PATH , shell_policy ,
 };
 use super::saved;
 use crate::encryption::{ Uuid , file_tag };
 use crate::json::{ Json , Object };
 use crate::language;
-use crate::outside::Hosts;
 use crate::pieces::Piece;
 
 /// The files that come with the host: `shell/`, `lib/` and `config/language.yaml`.
@@ -81,8 +80,7 @@ pub struct Page {
 	files: HashMap<String , File> ,
 	/// All of it in one file, once a browser asked for that. There is none if that is too large.
 	saved: OnceLock<Option<File>> ,
-	/// The other sites it can load things from.
-	hosts: Hosts ,
+	allowed: Allowed ,
 }
 
 #[ derive( Debug ) ]
@@ -170,8 +168,8 @@ impl Files {
 		for ( name , body ) in &page.files {
 			files.insert( name.clone() , File::new( name , body.clone() )? );
 		}
-		let hosts = page.allowed_hosts.clone();
-		let made = Arc::new( Page { files , saved: OnceLock::new() , hosts } );
+		let allowed = Allowed { hosts: page.allowed_hosts.clone() , wasm: page.is_wasm };
+		let made = Arc::new( Page { files , saved: OnceLock::new() , allowed } );
 		self.pages().insert( page.version , ( Arc::clone( &made ) , Instant::now() ) );
 		Ok( made )
 	}
@@ -260,7 +258,7 @@ impl Page {
 			self.files.get( &decode( path )? )?
 		};
 		let mut response = file.answer( asked );
-		response.extensions_mut().insert( self.hosts.clone() );
+		response.extensions_mut().insert( self.allowed.clone() );
 		Some( response )
 	}
 
@@ -270,7 +268,7 @@ impl Page {
 			return Ok( () );
 		}
 		let find = |name: &str| self.files.get( name ).map( |file| ( file.kind , &*file.body ) );
-		let made = saved::Files( find ).page().map( |made| made.to_string().into() );
+		let made = saved::Files( find ).page( self.allowed.wasm ).map( |made| made.to_string().into() );
 		let made = made.map( |made| File::new( "saved.json" , made ) ).transpose()?;
 		// Another request may have been faster, with the same.
 		let _ = self.saved.set( made );

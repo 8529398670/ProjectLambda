@@ -79,7 +79,7 @@ impl Roots {
 			let entry = entry?;
 			let name = entry.file_name().to_string_lossy().into_owned();
 			let is_good = match name.split_once( '-' ) {
-				None => [ "run" , "devices" ].contains( &name.as_str() ) ,
+				None => [ "run" , "devices" , "wasm" ].contains( &name.as_str() ) ,
 				Some( ( "base" , _ ) ) => name == base ,
 				Some( ( "image" , _ ) ) => is_id( &name ) && roots.disk( &name ).exists() ,
 				Some( ( "code" , _ ) ) => is_id( &name ) ,

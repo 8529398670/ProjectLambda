@@ -6,9 +6,10 @@ Most pages and lambdas will be written by Claude, so the plan includes what Clau
 
 **New lambdas are written in Rust by default.** This is the owner’s choice for how lambdas are written, not a rule of the host, which still takes [any language](02-functions-and-repos.md#functions).
 
-- **Why**: Rust compiles to WebAssembly, so a lambda written now should move to [the WebAssembly runner](18-sandbox.md#the-webassembly-runner) with little more than a new build. It also starts faster than a script.
-- **Until step 7**, a Rust lambda is a normal static binary named `main`, which its `Dockerfile` builds from step 3 on. After that it is a `main.wasm`, unless it needs something that runner does not have. That file is built on the development machine and committed beside its source, so the host never compiles it.
-- **Ready to move**: everything that talks to the host is in one module, because a `main` posts to a local address and a `main.wasm` [calls functions](18-sandbox.md#how-it-calls-the-host). The rest uses only crates that build for `wasm32-wasip1`, and no threads, sockets or files.
+- **Why**: Rust compiles to WebAssembly, and [that runner](18-sandbox.md#the-webassembly-runner) starts a lambda in a few milliseconds, where a VM takes about a second.
+- **A Rust lambda is a `main.wasm`**, unless it needs something that runner does not have. That file is built on the development machine and committed beside its source, so the host never compiles it. Otherwise it is a static binary named `main`, which its `Dockerfile` builds.
+- **JavaScript** is right for something short. As a `main.js` it needs no build, but it calculates much slower.
+- **One from before can move**: everything that talks to the host is in one module, because a `main` posts to a local address and a `main.wasm` [calls functions](18-sandbox.md#how-it-calls-the-host). The rest uses only crates that build for `wasm32-wasip1`, and no threads, sockets or files.
 - **Another language** is right when a lambda needs a library that Rust has no good match for. One that runs other programs, such as ffmpeg, stays a `main` in any language.
 - **Lambdas that already work** are not rewritten only for this.
 

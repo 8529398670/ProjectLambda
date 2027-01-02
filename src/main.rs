@@ -105,6 +105,9 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 		[ "serve" ] => serve( None , None ) ,
 		[ "serve" , "--closed" , name ] => serve( None , Some( ( *name ).to_owned() ) ) ,
 		[ "serve" , "--alone" , port ] => serve( Some( port.parse().context( "the port" )? ) , None ) ,
+		// The process of one lambda, which the runner for development starts.
+		#[ cfg( feature = "wasm" ) ]
+		[ wasm::WORD , words @ .. ] => wasm::main( words ) ,
 		[ "stop-soon" ] => update( &Step::StopSoon , out ) ,
 		[ "close" ] => update( &Step::Close , out ) ,
 		[ "try-live" ] => update( &Step::TryLive , out ) ,
@@ -166,6 +169,8 @@ fn run( arguments: &[ &str ] ) -> Result<()> {
 			check_repo( rest , Some( &names ) , out )
 		}
 		[ "check" , rest @ .. ] => check_repo( rest , None , out ) ,
+		[ "call" , folder , lambda ] => check::call( Path::new( folder ) , lambda , out ) ,
+		[ "built-from" , folder , lambda ] => check::built_from( Path::new( folder ) , lambda , out ) ,
 		[ "version" ] => Ok( writeln!( out , "{COMMIT}" )? ) ,
 		[ "help" | "-h" | "--help" ] => usage( out ) ,
 		// A mistyped command must not start the host by accident.
@@ -268,6 +273,12 @@ fn usage( out: &mut dyn Write ) -> Result<()> {
                                their samples, on this machine and without a sandbox; --with asks a
                                host elsewhere whether it has the lambdas of other repos, with an API
                                key that reads releases
+  host call <folder> lambdas/<name>
+                               give a lambda of that repo the call on stdin, on this machine and
+                               without a sandbox, and print its answer
+  host built-from <folder> lambdas/<name>
+                               print the hash of the files that a main.wasm was built from, for
+                               main.wasm.from; scripts/wasm.sh of a repo does that
 {}  host version                 print the commit it was built from
 " ,
 		config::USAGE

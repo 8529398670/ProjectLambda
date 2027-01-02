@@ -10,13 +10,19 @@ from pathlib import Path
 from tempfile import mkdtemp
 from threading import Thread
 
-LAMBDAS = Path( __file__ ).resolve().parent.parent / "lambdas"
+REPO = Path( __file__ ).resolve().parent.parent
+LAMBDAS = REPO / "lambdas"
+HOST = REPO.parent / "ProjectLambda"
 
 
 @cache
 def program( name ):
 	"""Gives the command that starts a lambda, and builds it first if it has to be."""
 	folder = LAMBDAS / name
+	if ( folder / "main.wasm" ).exists() or ( folder / "main.js" ).exists():
+		# The host runs these itself, and here it does so with the same code.
+		subprocess.run( [ "cargo" , "build" , "--quiet" , "--locked" ] , cwd=HOST , check=True )
+		return [ HOST / "target/debug/host" , "call" , REPO , f"lambdas/{name}" ]
 	if ( folder / "Cargo.toml" ).exists():
 		target = Path( mkdtemp() )
 		command = [ "cargo" , "build" , "--quiet" , "--locked" , "--target-dir" , target ]

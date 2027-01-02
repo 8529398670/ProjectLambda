@@ -4,6 +4,7 @@
 mod code;
 mod html;
 mod names;
+mod one;
 mod run;
 mod script;
 #[ cfg( test ) ]
@@ -20,6 +21,7 @@ use anyhow::{ Result , bail };
 pub( crate ) use self::code::look;
 use self::code::shared_name;
 pub( crate ) use self::html::{ Tag , tags };
+pub use self::one::{ built_from , call };
 pub( crate ) use self::script::Script;
 use crate::encryption::Uuid;
 use crate::pieces::read::MOST_PAGES;

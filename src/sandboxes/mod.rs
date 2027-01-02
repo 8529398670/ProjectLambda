@@ -51,7 +51,7 @@ const FULL_QUEUES: usize = 2;
 const LOOKS: Duration = Duration::from_millis( 200 );
 
 /// The least memory that a lambda can have.
-const LEAST_MEMORY: u64 = 128 * 1000 * 1000;
+const LEAST_MEMORY: u64 = 64 * 1000 * 1000;
 
 /// The way in which a call came. What a lambda keeps in memory from one never reaches another
 /// one, which can have fewer rights.
@@ -117,6 +117,7 @@ pub struct What {
 	/// Its version and its image. Sandboxes with another one are never used for it.
 	stamp: ( Uuid , Option<Uuid> ) ,
 	has_dockerfile: bool ,
+	is_wasm: bool ,
 	memory: u64 ,
 	cpu: u8 ,
 	scratch: u64 ,
@@ -132,14 +133,21 @@ impl What {
 		for service in piece.accounts.keys().filter_map( |name| settings.service_hosts.get( name ) ) {
 			hosts.join( service );
 		}
+		// WebAssembly has one thread, so more processors would be for nothing.
+		let ( memory , cpu ) = if piece.is_wasm {
+			( settings.wasm_memory , 1 )
+		} else {
+			( settings.one_memory , piece.needs.cpu.unwrap_or( settings.one_cpu ) )
+		};
 		Self {
 			id: piece.id ,
 			name: piece.name.clone() ,
 			package: piece.package.clone() ,
 			stamp: piece.stamp() ,
 			has_dockerfile: piece.has_dockerfile ,
-			memory: piece.needs.memory.unwrap_or( settings.one_memory ) ,
-			cpu: piece.needs.cpu.unwrap_or( settings.one_cpu ) ,
+			is_wasm: piece.is_wasm ,
+			memory: piece.needs.memory.unwrap_or( memory ) ,
+			cpu ,
 			scratch: piece.needs.scratch ,
 			is_warm: piece.needs.is_warm ,
 			ready: piece.needs.ready ,
@@ -521,6 +529,7 @@ impl Sandboxes {
 			package: &what.package ,
 			version: what.stamp.0 ,
 			has_dockerfile: what.has_dockerfile ,
+			is_wasm: what.is_wasm ,
 			image: what.stamp.1 ,
 			memory: what.memory ,
 			cpu: what.cpu ,

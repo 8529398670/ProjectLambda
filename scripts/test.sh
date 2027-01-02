@@ -142,12 +142,12 @@ if [ "${1:-}" = iphone ]; then
 fi
 
 # The first program of the virtual machines is only for Linux.
-crates=( --package link --package runner )
+crates=( --package link --package runner --package wasm )
 [ "$( uname )" != Linux ] || crates+=( --package guest )
 
 scripts/format.py --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo clippy --locked --all-targets --features container -- -D warnings
+cargo clippy --locked --all-targets --no-default-features --features container -- -D warnings
 cargo clippy --locked --all-targets --features portal -- -D warnings
 cargo clippy --locked "${crates[@]}" --all-targets -- -D warnings
 # The site server is a workspace of its own.

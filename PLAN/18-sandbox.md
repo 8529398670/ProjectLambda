@@ -4,7 +4,7 @@
 
 Each lambda runs walled off in a sandbox, and the sandbox is a pluggable runner. The host only asks a runner to run something; Firecracker microVMs are the default runner, and any part can be swapped out. Firecracker is the AWS VM manager behind Lambda, written in Rust on KVM; a VM boots in about 125 ms with a few MB of overhead. Our own test came close to that (see [Firecracker in Docker](#firecracker-in-docker)).
 
-- The runner is set per host, with an override in `config.yaml`. Other runners ([WebAssembly](#the-webassembly-runner), gVisor, plain containers, a local process for testing) plug into the same interface.
+- The runner is set per host, and a lambda with a `main.wasm` or a `main.js` always has [the one for WebAssembly](#the-webassembly-runner). Other runners (gVisor, plain containers, a local process for testing) plug into the same interface.
 
 * **The local process runner is not a sandbox.** It starts `main` as an ordinary process of the host’s own user, which could read `secret.key` and the databases. It is for development, and for [step 1](26-build-order-and-later.md#1-smallest-working-host), where the host runs only code from its own repo on throwaway data. The host says so each time it starts with it.
 * Firecracker gives a real hardware VM boundary. The VM process itself is locked down too: by its container in Docker (see [Around the VM](#around-the-vm)), and by Firecracker’s jailer on bare metal.
@@ -103,7 +103,7 @@ A lambda with a `main.wasm` or `main.js` runs here, on the host or on [a person�
 
 A lambda in a VM posts to a local address. There is no network here, so the runner gives the code a few functions instead. The request and the answer are the same JSON and the same envelope, so every verb works alike on both runners.
 
-- **Input and result**: JSON on stdin and stdout, and logs on stderr, through WASI preview 1, which every common compiler can target. The runner gives a clock and randomness, and answers any request for a file or a socket with an error.
+- **Input and result**: JSON on stdin and stdout, without the address and the key of the call, and logs on stderr, through WASI preview 1, which every common compiler can target. The runner gives a clock and randomness, and answers any request for a file or a socket with an error.
 - **For `main.wasm`**, the runner offers one import module, `lambda_host`:
 
 | Function | What it does |
@@ -112,8 +112,9 @@ A lambda in a VM posts to a local address. There is no network here, so the runn
 | `wait(id) -> len` | Waits for the next part of the answer and returns its length. A normal answer has one part, and a stream has one for each event. 0 means there is no more, and an `id` of 0 waits for whichever request answers first |
 | `which() -> id` | Says which request the last part belongs to |
 | `read(ptr, len) -> len` | Copies that part into the lambda’s memory, in pieces if it is large |
+| `pause(id, on)` | A wait for whichever request answers first passes this one over, until it is called with 0. So a file that nobody reads yet does not fill the memory |
 | `stop(id)` | Gives up on a request |
 
-- **For `main.js`**, the same thing is an object, `host`: `await host.call(verb, input)`, `for await` over `host.stream(verb, input)`, and `host.fetch(url, options)` for the hosts in `allowed_hosts`. The file exports one function, which takes the input and returns the result. Files in the package, shared folders included, load with a normal `import`. There is no DOM and nothing from Node.
+- **For `main.js`**, the same thing is an object, `host`: `await host.call(verb, input)`, `for await` over `host.stream(verb, input)`, and `host.fetch(url, options)` for the hosts in `allowed_hosts`. The file exports one function, which takes the input and the context and returns the result. Files in the package, shared folders included, load with a normal `import`. There is no DOM and nothing from Node.
 - **Several at once**: a lambda can start many requests and wait for them together. Its own code runs on one thread.
 - **It stays the same**: functions are only ever added, as with the wire format.

@@ -86,7 +86,8 @@ fn a_page_loads_its_own_files() {
 	assert_ne!( reports , files );
 	let answer = get( &host , &format!( "{reports}index.html" ) , &[] );
 	assert_eq!( answer.status , 200 );
-	assert!( !answer.header( "Content-Security-Policy" ).contains( "example.com;" ) );
+	let policy = answer.header( "Content-Security-Policy" );
+	assert!( !policy.contains( "example.com;" ) && !policy.contains( "wasm" ) );
 	assert!( is_missing( &get( &host , &format!( "{reports}js/app.js" ) , &[] ) ) );
 }
 

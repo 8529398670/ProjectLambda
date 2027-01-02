@@ -83,10 +83,9 @@ health: {title: "Test card"}
 | `accounts` | The connected services it uses, and the access it needs from each, or `key` for a [service that uses a key](21-outside-services.md#services-that-use-a-key) | None |
 | `allowed_hosts` | The outside hosts it may reach, such as `api.example.com`, `*.example.com` for all below it, or `example.com:8443`. `any` in place of the list is [any public site](18-sandbox.md#any-public-site), for a lambda that lists no `collections`, `datasets`, `secrets`, `accounts` or `lambdas` | None |
 | `secrets` | The names of the secrets it needs, never the values | None |
-| `memory`, `cpu` | What its sandbox gets. `cpu` is a whole number | The owner’s default, up to the user’s cap |
-| `scratch` | The size of its temporary disk, at `/scratch` | No disk |
+| `memory`, `cpu` | What its sandbox gets. `cpu` is a whole number | The owner’s default, up to the user’s cap. 64 MB for a `main.wasm` or `main.js`, which always has one processor and 4 GB at most |
+| `scratch` | The size of its temporary disk, at `/scratch`. Not for a `main.wasm` or `main.js` | No disk |
 | `ready` | `auto`, `always` (at least one) or `never` keep a sandbox ready | `auto` |
-| `runner` | Which sandbox runner to use | The host’s, or WebAssembly for a `main.wasm` or `main.js` |
 | `runs_on` | `host`, or `computer` for the person’s own (see [Lambdas on your own computer](20-on-your-computer.md)). `computer` needs a `main.wasm` or `main.js`, and cannot be used with `secrets` | `host` |
 | `computer` | With `runs_on: computer`, what it asks the person for: `folders` (each `read` or `write`), `addresses` and `print` | Nothing |
 | `wait_for_computer` | How long a job waits for a computer that is off | 7 days |

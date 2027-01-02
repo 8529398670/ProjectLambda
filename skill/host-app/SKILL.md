@@ -55,7 +55,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Work without a connection | Nothing. Only what needs the host, such as a lambda, is switched off with `host.onOnline` |
 | Remember something only for now, such as an open tab | The view, which is in the address, or a variable |
 
-**Which language**: Rust, unless something speaks against it. Python is right for a library or a program that Rust has no match for, such as numpy or ffmpeg.
+**Which language**: Rust as a `main.wasm`, unless something speaks against it. It starts in a few milliseconds and needs no image. JavaScript as a `main.js` is right for something short, and needs nothing to be built. Python, or an image, is right for a library or a program that these have no match for, such as numpy or ffmpeg. See [the kinds of lambda](references/lambdas.md#the-kinds-of-lambda).
 
 **One lambda or several**: start with one, and tell it what to do in a field such as `action`. Split one off only if it needs another secret, site, collection, tool or much more memory, or if it is a long job and the rest answers at once.
 
@@ -65,7 +65,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 
-**Not there yet**: WebAssembly in a page, and `localStorage`. The host refuses the keys for them. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: the camera and the place of a phone in a page, and `localStorage`. Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

@@ -42,7 +42,7 @@ use records::{ Failed , Record , Version };
 
 /// The folder of a repo with files that several pages and lambdas use. They are in a folder of
 /// the same name in each of those.
-const SHARED: &str = "shared";
+pub( crate ) const SHARED: &str = "shared";
 
 /// How much of what the check finds in the code is shown with a release.
 const MOST_FOUND: usize = 5;
@@ -141,6 +141,8 @@ pub struct Piece {
 	pub rebuild: bool ,
 	/// Whether a lambda has a `Dockerfile`, and so an image of its own.
 	pub has_dockerfile: bool ,
+	/// Whether a lambda is a `main.wasm` or a `main.js`, or a page can run WebAssembly.
+	pub is_wasm: bool ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
 	/// What a page says about its collections, for Claude.
@@ -444,6 +446,7 @@ impl Pieces {
 			output ,
 			rebuild ,
 			guide: _ ,
+			wasm: _ ,
 		} = read.declared;
 		let wanted = alias.clone().unwrap_or_else( || record.folder() );
 		let has_it = self.is_name_of( &wanted , id );
@@ -478,6 +481,7 @@ impl Pieces {
 			output ,
 			rebuild ,
 			has_dockerfile: read.has_dockerfile ,
+			is_wasm: read.is_wasm ,
 			texts: read.texts ,
 			guide: read.guide ,
 			files: read.files ,

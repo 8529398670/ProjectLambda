@@ -4,11 +4,11 @@ mod host;
 
 use std::io;
 
-use host::{ Failure , Host };
+use host::Failure;
 use serde_json::{ Value , json };
 
-fn run( _input: &Value , host: &Host ) -> Result<Value , Failure> {
-	let notes = host.list( "notes" )?;
+fn run( _input: &Value ) -> Result<Value , Failure> {
+	let notes = host::list( "notes" )?;
 	// Any page or lambda can write a doc, so a field can be missing.
 	let text =
 		|note: &Value , name: &str| note[ "data" ][ name ].as_str().unwrap_or_default().to_owned();
@@ -22,7 +22,7 @@ fn run( _input: &Value , host: &Host ) -> Result<Value , Failure> {
 
 fn main() {
 	let answer = match serde_json::from_reader::<_ , Value>( io::stdin() ) {
-		Ok( call ) => match run( &call[ "input" ] , &Host( &call[ "context" ] ) ) {
+		Ok( call ) => match run( &call[ "input" ] ) {
 			Ok( result ) => json!( { "result": result } ) ,
 			Err( Failure( error ) ) => json!( { "error": error } ) ,
 		} ,

@@ -28,6 +28,8 @@ const LONGEST_GUIDE: usize = 8_000;
 pub( crate ) struct Read {
 	pub declared: Declared ,
 	pub has_dockerfile: bool ,
+	/// Whether a lambda is a `main.wasm` or a `main.js`, or a page can run WebAssembly.
+	pub is_wasm: bool ,
 	pub texts: Object ,
 	/// What a page says about its collections, for Claude.
 	pub guide: Option<String> ,
@@ -65,10 +67,19 @@ pub( crate ) fn read(
 ) -> Result<Read , Notes> {
 	let ( mut texts , mut files , mut warnings ) = ( Object::new() , BTreeMap::new() , Vec::new() );
 	let has_dockerfile = kind == PieceKind::Lambda && code.files.contains_key( "Dockerfile" );
+	let mut is_wasm = false;
 	match kind {
-		// An image can have a main that is not in the folder. The build looks for it.
-		PieceKind::Lambda if has_dockerfile => {}
-		PieceKind::Lambda => check_main( code )? ,
+		// An image can have a main that is not in the folder. The build looks for it. A main.js
+		// there can be a file of the program in it.
+		PieceKind::Lambda if has_dockerfile => {
+			if code.files.contains_key( "main.wasm" ) {
+				return Err(
+					"it has a main.wasm, which runs without an image. Remove the Dockerfile"
+						.into() ,
+				);
+			}
+		}
+		PieceKind::Lambda => is_wasm = check_main( code )? ,
 		PieceKind::Page => {
 			let served = code.files.iter().filter( |( path , _ )| is_served( path ) );
 			files = served.map( |( path , file )| ( path.clone() , file.body.clone() ) ).collect();
@@ -94,15 +105,16 @@ pub( crate ) fn read(
 		));
 		""
 	};
-	let ( declared , more ) = file::parse( text , defaults , kind , repo )?;
+	let ( declared , more ) = file::parse( text , defaults , ( kind , is_wasm ) , repo )?;
 	warnings.extend( more );
+	is_wasm |= declared.wasm;
 	let guide = declared.guide.as_ref().map( |( name , line )| {
 		read_guide( code , name ).map_err( |why| {
 			Note::new( Place::File( SETTINGS.to_owned() ) , *line , format!( "guide {why}" ) )
 		})
 	});
 	let guide = guide.transpose()?;
-	Ok( Read { declared , has_dockerfile , texts , guide , files , warnings } )
+	Ok( Read { declared , has_dockerfile , is_wasm , texts , guide , files , warnings } )
 }
 
 /// Reads the text file that a page has for Claude, or says what is wrong as the end of a sentence.
@@ -116,8 +128,9 @@ fn read_guide( code: &Code , name: &str ) -> Result<String , String> {
 	Ok( text.trim().to_owned() )
 }
 
-/// Checks that a lambda has something to start.
-fn check_main( code: &Code ) -> Result<() , String> {
+/// Checks that a lambda has something to start, and gives whether that is WebAssembly or
+/// JavaScript.
+fn check_main( code: &Code ) -> Result<bool , String> {
 	let there = |name: &&str| code.files.contains_key( *name );
 	let mains: Vec<_> = [ "main" , "main.wasm" , "main.js" ].into_iter().filter( there ).collect();
 	match mains.as_slice() {
@@ -126,10 +139,21 @@ fn check_main( code: &Code ) -> Result<() , String> {
 		[ "main" ] if !code.files[ "main" ].runs => {
 			Err( "its main is not executable. Run: chmod +x main".to_owned() )
 		}
-		[ "main" ] => Ok( () ) ,
-		[ one ] => Err( format!( "{one} is not supported yet" ) ) ,
+		[ "main" ] => Ok( false ) ,
+		[ "main.wasm" ] => check_wasm( &code.files[ "main.wasm" ].body ).map( |()| true ) ,
+		[ _ ] => Ok( true ) ,
 		several => Err( format!( "it has more than one of {}" , several.join( ", " ) ) ) ,
 	}
+}
+
+/// Checks the first bytes of a `main.wasm`. The rest shows when it is compiled.
+fn check_wasm( code: &[ u8 ] ) -> Result<() , String> {
+	let wrong = match code {
+		[ 0 , b'a' , b's' , b'm' , 1 , 0 , 0 , 0 , .. ] => return Ok( () ) ,
+		[ 0 , b'a' , b's' , b'm' , _ , _ , 1 , 0 , .. ] => "is a component" ,
+		_ => "is not WebAssembly" ,
+	};
+	Err( format!( "its main.wasm {wrong}. Build a program for wasm32-wasip1" ) )
 }
 
 /// Collects a page or a lambda from its repo, together with the shared folders it lists, which can

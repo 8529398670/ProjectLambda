@@ -18,7 +18,7 @@ ARG FEATURES=container
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
     cargo clean --release --locked --package projectlambda --package link \
- && HOST_COMMIT="$COMMIT" nice -n 19 cargo build --jobs "$JOBS" --release --locked --features "$FEATURES" \
+ && HOST_COMMIT="$COMMIT" nice -n 19 cargo build --jobs "$JOBS" --release --locked --no-default-features --features "$FEATURES" \
  && cp target/release/host /host
 
 FROM scratch AS program
@@ -32,7 +32,7 @@ COPY --from=test-files . tests/
 RUN --mount=type=cache,id=projectlambda-tests-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-tests-target,target=/build/target,sharing=locked \
     cargo clean --locked --package projectlambda --package link \
- && HOST_COMMIT="$COMMIT" nice -n 19 cargo test --jobs "$JOBS" --locked --lib --no-run \
+ && HOST_COMMIT="$COMMIT" nice -n 19 cargo test --jobs "$JOBS" --locked --lib --no-run --no-default-features \
  && cp "$( find target/debug/deps -name 'projectlambda-*' -type f -perm -u+x )" /host-tests
 
 FROM alpine:3.24 AS tests

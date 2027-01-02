@@ -47,7 +47,13 @@ impl Page {
 
 	/// Lets the lambda `docs` send requests, and gives the answers and its context.
 	fn through_lambda( &self , requests: &Value ) -> ( Vec<Value> , Value ) {
-		let mut answer = self.call( "lambdas/docs" , &json!( { "requests": requests } ) ).envelope();
+		self.through( "lambdas/docs" , requests )
+	}
+
+	/// The same with another lambda that does what `docs` does.
+	fn through( &self , lambda: &str , requests: &Value ) -> ( Vec<Value> , Value ) {
+		let mut answer = self.call( lambda , &json!( { "requests": requests } ) ).envelope();
+		assert_eq!( answer[ "error" ] , Value::Null , "{lambda}" );
 		let mut result = answer[ "result" ].take();
 		let answers = result[ "answers" ].take();
 		( answers.as_array().unwrap().clone() , result[ "context" ].take() )
@@ -185,6 +191,89 @@ fn what_a_lambda_reaches() {
 	assert_eq!( metas.len() , 3 );
 	for ( _ , meta ) in metas {
 		assert!( meta.to_string().contains( ACTION ) , "{meta}" );
+	}
+}
+
+/// What differs from one call to the next, such as an ID or a time, in place of which it says so.
+fn steady( value: &mut Value ) {
+	match value {
+		Value::String( text ) if text.parse::<Uuid>().is_ok() => *text = "an ID".to_owned() ,
+		Value::String( text ) if text.parse::<Timestamp>().is_ok() => *text = "a time".to_owned() ,
+		Value::Array( all ) => all.iter_mut().for_each( steady ) ,
+		Value::Object( all ) => all.values_mut().for_each( steady ) ,
+		_ => {}
+	}
+}
+
+/// A program, WebAssembly and JavaScript ask for the same, and the host answers each alike.
+#[ test ]
+fn every_kind_of_lambda_gets_the_same_answers() {
+	let one = |verb: &str , input: Value| json!( { "verb": verb , "input": input } );
+	let card = |rest: Value| {
+		let mut input = json!( { "collection": "cards" , "id": "a" } );
+		input.as_object_mut().unwrap().extend( rest.as_object().unwrap().clone() );
+		input
+	};
+	let locked =
+		|verb: &str , input: Value| json!( { "verb": verb , "input": input , "with_lock": true } );
+	let requests = json!( [
+		one( "docs.create" , card( json!( { "data": { "title": "Käse \u{1f9c0}" , "count": 1 , "list": [] } } ) ) ) ,
+		one( "docs.create" , card( json!( { "data": {} } ) ) ) ,
+		one( "docs.get" , card( json!( {} ) ) ) ,
+		one( "docs.set" , card( json!( { "fields": { "title": "b" } , "base_revision": 1 } ) ) ) ,
+		one( "docs.set" , card( json!( { "fields": { "title": "c" } , "base_revision": 1 } ) ) ) ,
+		one( "docs.add_to_number" , card( json!( { "field": "count" , "by": 2.5 } ) ) ) ,
+		one( "docs.add_to_list" , card( json!( { "field": "list" , "items": [ "x" , "y" ] } ) ) ) ,
+		one( "docs.remove_from_list" , card( json!( { "field": "list" , "items": [ "x" ] } ) ) ) ,
+		one( "docs.remove" , card( json!( { "fields": [ "title" ] } ) ) ) ,
+		one( "docs.batch" , json!( { "changes": [
+			one( "docs.replace" , card( json!( { "data": { "count": 9 } } ) ) ) ,
+			one( "docs.create" , json!( { "collection": "notes" , "id": "n" , "data": { "a": null } } ) ) ,
+		]})) ,
+		one( "docs.list" , json!( { "collection": "cards" , "limit": 1 } ) ) ,
+		one( "docs.query" , json!( { "collection": "cards" , "where": { "count": 9 } } ) ) ,
+		one( "docs.delete" , card( json!( {} ) ) ) ,
+		one( "docs.trash" , json!( { "collection": "cards" } ) ) ,
+		one( "docs.restore" , card( json!( {} ) ) ) ,
+		one( "docs.get" , json!( { "collection": "boards" , "id": "a" } ) ) ,
+		one( "locks.take" , json!( { "collection": "cards" , "name": "all" , "wait": 0 } ) ) ,
+		locked( "docs.set" , card( json!( { "fields": { "title": "locked" } } ) ) ) ,
+		locked( "locks.release" , json!( { "collection": "cards" , "name": "all" } ) ) ,
+		one( "secrets.get" , json!( { "name": "shop" } ) ) ,
+		one( "secrets.get" , json!( { "name": "other" } ) ) ,
+		one( "people.me" , json!( {} ) ) ,
+		one( "host.describe" , json!( {} ) ) ,
+		one( "logs.write" , json!( { "level": "info" , "message": "one line" } ) ) ,
+		one( "lambdas.call" , json!( { "lambda": "lambdas/echo" } ) ) ,
+		one( "no.verb" , json!( {} ) ) ,
+		{ "sleep": 0.01 } ,
+	]);
+	let all = [ "docs" , "docs-wasm" , "docs-js" ].map( |name| {
+		let page = Page::open();
+		let ( answers , mut context ) = page.through( &format!( "lambdas/{name}" ) , &requests );
+		assert_eq!( answers.len() , 26 , "{name}" );
+		// How the host is reached is not for the code that runs here.
+		for key in [ "address" , "key" ] {
+			let had = context.as_object_mut().unwrap().remove( key );
+			assert_eq!( had.is_some() , name == "docs" , "{name} {key}" );
+		}
+		context[ "lambda" ].take();
+		let answers = answers.into_iter().map( |mut answer| {
+			let mut half = json!( { "result": answer[ "result" ].take() , "error": answer[ "error" ].take() , "status": answer[ "status" ] } );
+			steady( &mut half );
+			half
+		});
+		let answers: Vec<_> = answers.collect();
+		steady( &mut context );
+		( answers , context )
+	});
+	let works = all[ 0 ].0.iter().filter( |answer| answer[ "status" ] == 200 ).count();
+	assert!( works >= 18 , "{:#?}" , all[ 0 ].0 );
+	for other in &all[ 1.. ] {
+		for ( at , ( want , got ) ) in all[ 0 ].0.iter().zip( &other.0 ).enumerate() {
+			assert_eq!( got , want , "{}" , requests[ at ] );
+		}
+		assert_eq!( other.1 , all[ 0 ].1 );
 	}
 }
 
@@ -385,6 +474,17 @@ fn a_lambda_that_asks_other_sites() {
 	let lines = LINES.lock().unwrap();
 	let start = format!( "[outside] {id} site_not_allowed: " );
 	assert_eq!( lines.iter().filter( |line| line.starts_with( &start ) ).count() , 4 , "{lines:?}" );
+	drop( lines );
+
+	// One in JavaScript goes through the same proxy, and is told the same.
+	let answer = page.call( "lambdas/out-js" , &input ).envelope();
+	for ( ( address , status , says ) , found ) in
+		addresses.iter().zip( answer[ "result" ].as_array().unwrap() )
+	{
+		assert_eq!( found[ 0 ] == 200 , *status == 200 , "{address}: {found}" );
+		let text = found[ 1 ].as_str().unwrap();
+		assert!( *status == 200 || text.contains( says ) , "{address}: {found}" );
+	}
 }
 
 /// `tests/sandbox.sh` kills the runner when the file is there, and starts it again.

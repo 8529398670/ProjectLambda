@@ -5,6 +5,15 @@ use crate::encryption::Uuid;
 use crate::outside::Hosts;
 use crate::wire::Site;
 
+/// What a page may do, for the headers of its files.
+#[ derive( Clone , Debug , Default ) ]
+pub struct Allowed {
+	/// The sites that it lists.
+	pub hosts: Hosts ,
+	/// Whether it can run WebAssembly.
+	pub wasm: bool ,
+}
+
 /// Which group of addresses a path belongs to. The headers follow from it alone, so
 /// an answer that is an error has them too.
 #[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
@@ -99,8 +108,14 @@ fn page_files( path: &str ) -> Option<&str> {
 }
 
 /// Puts on an answer everything that depends only on its address, and for the file of a page on
-/// the sites that the page lists.
-pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: bool , hosts: &Hosts ) {
+/// what the page may do.
+pub fn set_headers(
+	headers: &mut HeaderMap ,
+	path: &str ,
+	site: &Site ,
+	https: bool ,
+	allowed: &Allowed ,
+) {
 	let kind = kind_of( path , site );
 	let address = &site.address;
 	let mut set = |name: &'static str , value: &str| {
@@ -126,7 +141,7 @@ pub fn set_headers( headers: &mut HeaderMap , path: &str , site: &Site , https: 
 			);
 		}
 		PathKind::PageFile( files ) => {
-			set( "content-security-policy" , &page_policy( address , files , hosts ) );
+			set( "content-security-policy" , &page_policy( address , files , allowed ) );
 		}
 		PathKind::Worker => {
 			// It asks the host for the files that it keeps, and nobody else for anything.
@@ -205,15 +220,18 @@ pub( super ) fn shell_policy( address: &str ) -> String {
 
 /// Locks a page by header as well as by its frame's attribute, so its file is
 /// locked too when someone opens its address directly.
-fn page_policy( address: &str , files: &str , hosts: &Hosts ) -> String {
+fn page_policy( address: &str , files: &str , allowed: &Allowed ) -> String {
 	let own = format!( "{address}{files}" );
 	let library = format!( "{address}{LIBRARY_PREFIX}" );
 	// Never for scripts, because one from another site could act as the page.
+	let hosts = &allowed.hosts;
+	// This allows WebAssembly and no eval.
+	let wasm = if allowed.wasm { " 'wasm-unsafe-eval'" } else { "" };
 	let ( others , sockets ) = ( hosts.sources( "https" ) , hosts.sources( "wss" ) );
 	[
 		"sandbox allow-scripts allow-forms allow-modals" ,
 		"default-src 'none'" ,
-		&format!( "script-src {own} {library}" ) ,
+		&format!( "script-src {own} {library}{wasm}" ) ,
 		&format!( "style-src {own} {library}{others}" ) ,
 		&format!( "img-src {own} {library} data: blob:{others}" ) ,
 		&format!( "media-src {own} blob:{others}" ) ,

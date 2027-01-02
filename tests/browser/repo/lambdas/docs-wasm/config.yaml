@@ -1,0 +1,6 @@
+collections:
+  cards: write
+  notes: write
+  reports: write
+timeout: 30s
+secrets: [shop]

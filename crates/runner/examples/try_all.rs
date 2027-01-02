@@ -78,7 +78,17 @@ impl Results {
 
 fn machine( id: &str , lambda: &str ) -> Start {
 	let ( id , code ) = ( id.to_owned() , Some( lambda.to_owned() ) );
-	Start { id , root: None , code , scratch: 0 , memory: 256 , cpu: 1 , longest: 60 , build: None }
+	Start {
+		id ,
+		root: None ,
+		code ,
+		scratch: 0 ,
+		memory: 256 ,
+		cpu: 1 ,
+		longest: 60 ,
+		build: None ,
+		wasm: false ,
+	}
 }
 
 fn begin( client: &Client , start: &Start ) -> ( Machine , Input ) {
@@ -134,6 +144,7 @@ fn main() -> ExitCode {
 	}
 	make_disks( &results , &client );
 	try_speed( &results , &client );
+	try_programs( &results , &client );
 	// For comparing two runners, which needs nothing else.
 	if only.as_deref() == Some( "speed" ) {
 		return ExitCode::SUCCESS;
@@ -178,7 +189,7 @@ fn try_connections( results: &Results , link: &Path ) {
 	let other = Pass::random().unwrap();
 	for open in [
 		Open::Sandbox { id: "a".to_owned() , pass: other.clone() } ,
-		Open::Files { id: "a".to_owned() , size: 0 , pass: other } ,
+		Open::Files { id: "a".to_owned() , size: 0 , wasm: false , pass: other } ,
 	] {
 		let mut connection = UnixStream::connect( link.join( RUNNER_SOCKET ) ).unwrap();
 		send( &mut connection , &open ).unwrap();
@@ -272,6 +283,103 @@ fn try_speed( results: &Results , client: &Client ) {
 		half < 40 ,
 		format!( "{half} ms, at most {most} ms" ) ,
 	);
+}
+
+/// Lambdas that need no machine, and how fast they are beside the others.
+fn try_programs( results: &Results , client: &Client ) {
+	let folder = Path::new( "/tmp/program" );
+	let make = |id: &str , name: &str , bytes: &[ u8 ]| {
+		fs::create_dir_all( folder ).unwrap();
+		fs::write( folder.join( name ) , bytes ).unwrap();
+		let tar = pack( folder ).unwrap();
+		let began = Instant::now();
+		let made = client.make_program( id , &mut &tar[ .. ] , tar.len() as u64 );
+		let took = began.elapsed().as_millis();
+		results.check( "a program" , made.is_ok() , format!( "{id} {made:?} in {took} ms" ) );
+		fs::remove_dir_all( folder ).unwrap();
+	};
+	let program =
+		|id: &str , code: &str| Start { memory: 64 , wasm: true , longest: 5 , ..machine( id , code ) };
+	make( "code-js" , "main.js" , b"export default ( input ) => input;" );
+	make( "code-loop" , "main.js" , b"export default () => { for ( ;; ); };" );
+	make( "code-hog" , "main.js" , b"const all = []; export default () => { for ( ;; ) all.push( new Uint8Array( 1e6 ) ); };" );
+	make( "code-bad" , "main.wasm" , b"#!/bin/sh" );
+	let echo = r#"(module
+		(import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+		(import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+		(memory (export "memory") 2)
+		(func (export "_start") (loop $again
+			(i32.store (i32.const 0) (i32.const 100))
+			(i32.store (i32.const 4) (i32.const 60000))
+			(drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+			(i32.store (i32.const 4) (i32.load (i32.const 8)))
+			(if (i32.load (i32.const 8)) (then
+				(drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
+				(br $again))))))"#;
+	make( "code-wat" , "main.wasm" , &wat::parse_str( echo ).unwrap() );
+
+	let line = b"{\"input\":{\"a\":1},\"context\":{\"address\":\"\",\"key\":\"secret\",\"request_id\":\"r\",\"action_id\":\"a\"}}\n";
+	for ( code , most ) in [ ( "code-wat" , 50 ) , ( "code-js" , 100 ) ] {
+		let ( mut starts , mut good ) = ( Vec::new() , true );
+		for number in 0..STARTS {
+			let run = call( client , &program( &format!( "{code}-{number}" ) , code ) , line );
+			let said = run.json();
+			good &= run.code() == Some( 0 ) && !run.text().contains( "secret" );
+			good &=
+				said[ "result" ] == json!( { "a": 1 } ) || said[ "input" ] == json!( { "a": 1 } );
+			starts.push( run.took );
+		}
+		results.check( &format!( "50 starts of {code} gave the right answer" ) , good , good );
+		let ( half , longest ) = middle( starts );
+		let what = format!( "{code}, from start to answer, under {most} ms" );
+		results.check( &what , half < most , format!( "{half} ms, at most {longest} ms" ) );
+	}
+
+	let mut warm = program( "warm" , "code-js" );
+	warm.longest = 30;
+	let ( mut lambda , mut to ) = begin( client , &warm );
+	let mut calls = Vec::new();
+	for _ in 0..100 {
+		let began = Instant::now();
+		to.write( line ).unwrap();
+		while !matches!( lambda.hear().unwrap() , Said::Stdout( _ ) ) {}
+		calls.push( began.elapsed() );
+	}
+	let total: Duration = calls.iter().sum();
+	results.check( "100 calls of a warm one" , total < Duration::from_secs( 1 ) , format!( "{total:?}" ) );
+	let usage = client.usage().unwrap().sandboxes;
+	let used = usage.iter().find( |one| one.id == "warm" ).map_or( 0 , |one| one.memory );
+	results.check( "what it takes of the machine" , used > 0 && used < 64 * MB , used );
+	to.end().unwrap();
+	let code = finish( &mut lambda , Instant::now() ).code();
+	results.check( "a warm one ends with its input" , code == Some( 0 ) , format!( "{code:?}" ) );
+
+	let began = Instant::now();
+	let run = call( client , &program( "loop" , "code-loop" ) , line );
+	let good = run.ended.is_none_or( |ended| ended.code != Some( 0 ) )
+		&& began.elapsed() < Duration::from_secs( 9 );
+	results.check( "one that never ends is ended" , good , format!( "{:?}" , began.elapsed() ) );
+	let run = call( client , &program( "hog" , "code-hog" ) , line );
+	let full = run.ended.as_ref().is_some_and( |ended| ended.out_of_memory );
+	results.check( "one that wants all the memory" , full , format!( "{:?}" , run.ended ) );
+	let run = call( client , &program( "bad" , "code-bad" ) , line );
+	let why = run.ended.and_then( |ended| ended.not_started );
+	let good = why.as_ref().is_some_and( |why| why.contains( "is not WebAssembly" ) );
+	results.check( "a main.wasm that is none" , good , format!( "{why:?}" ) );
+	let ( mut lambda , _to ) = begin( client , &program( "stopped" , "code-js" ) );
+	client.stop( "stopped" ).unwrap();
+	let gone = finish( &mut lambda , Instant::now() ).ended.is_none();
+	let left = client.usage().unwrap().sandboxes.iter().any( |one| one.id == "stopped" );
+	results.check( "one is stopped" , gone && !left , format!( "it is left: {left}" ) );
+
+	let ours = || {
+		client.disks().unwrap().into_iter().filter( |disk| disk.id.starts_with( "code-" ) ).count()
+	};
+	let before = ours();
+	for id in [ "code-js" , "code-loop" , "code-hog" , "code-bad" , "code-wat" ] {
+		client.delete_disk( id ).unwrap();
+	}
+	results.check( "they are deleted as disks are" , before == 5 && ours() == 0 , before );
 }
 
 /// What a process gets that is in the place of Firecracker: examples/intruder.rs, which the runner

@@ -29,7 +29,9 @@ fn main() -> ExitCode {
 		[ "packed" , ref words @ .. ] => packed::run( words ) ,
 		// These are for this program itself.
 		[ "beside" , kind ] => packed::serve( kind ).map( |()| ExitCode::SUCCESS ) ,
-		[ "end" , process ] => packed::end( process ).map( |()| ExitCode::SUCCESS ) ,
+		[ "end" , process ] => packed::end( process , false ).map( |()| ExitCode::SUCCESS ) ,
+		[ "end" , process , "now" ] => packed::end( process , true ).map( |()| ExitCode::SUCCESS ) ,
+		[ wasm::WORD , ref words @ .. ] => wasm::main( words ).map( |()| ExitCode::SUCCESS ) ,
 		[ "guard" , ref words @ .. ] => guard::guard( words ).map( |()| ExitCode::SUCCESS ) ,
 		[ "sweep" , ref words @ .. ] => guard::sweep( words ).map( |()| ExitCode::SUCCESS ) ,
 		[ "try" , folder , ref options @ .. ] => try_one::run( Path::new( folder ) , options ) ,

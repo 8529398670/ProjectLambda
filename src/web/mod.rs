@@ -60,14 +60,13 @@ use crate::encryption::{ BoxKey , Uuid };
 use crate::export::Moving;
 use crate::log;
 use crate::mcp::{ self as claude , Mcp };
-use crate::outside::Hosts;
 use crate::releases::Engine;
 use crate::room::{ Asker , Part };
 use crate::update::Door;
 use crate::wire::{ Dispatcher , Failure , SignedIn , Site };
 use body::Body;
 use files::Page;
-use headers::{ PathKind , kind_of , let_client , set_headers };
+use headers::{ Allowed , PathKind , kind_of , let_client , set_headers };
 use limits::visitor_of;
 use listener::Listener;
 use patient::{ Patience , Patient };
@@ -398,8 +397,8 @@ impl Server {
 				_ => self.clone().get( &path , &site , &request ).await ,
 			} ,
 		};
-		let hosts = response.extensions_mut().remove::<Hosts>().unwrap_or_default();
-		set_headers( response.headers_mut() , &path , &site , self.settings.https , &hosts );
+		let allowed = response.extensions_mut().remove::<Allowed>().unwrap_or_default();
+		set_headers( response.headers_mut() , &path , &site , self.settings.https , &allowed );
 		if let Some( origin ) = client {
 			let_client( response.headers_mut() , &origin , is_preflight );
 		}

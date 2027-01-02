@@ -1,0 +1,19 @@
+# JavaScript for lambdas with a main.js. build.sh makes quickjs.wasm of it, which is committed and
+# goes into the runner, so nothing else of this project needs a compiler for C.
+[package]
+name = "quickjs"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+getrandom = "0.4"
+rquickjs = { version = "0.15", default-features = false, features = ["std", "loader"] }
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

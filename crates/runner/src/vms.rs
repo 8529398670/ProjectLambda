@@ -220,9 +220,11 @@ impl Machines {
 		let ( all , id , longest ) =
 			( Arc::clone( self ) , what.id.clone() , Duration::from_secs( what.longest ) );
 		tokio::spawn( async move {
+			// Only the first connection is the first program's. Nothing in the machine can open
+			// another one.
+			let first = async move { accept_from( &frames , process ).await };
 			let why =
-				wait_for_end( &mut child , process , words , frames , host_arrives , ending , longest )
-					.await;
+				wait_for_end( &mut child , words , first , host_arrives , ending , longest ).await;
 			if let Some( why ) = why {
 				eprintln!( "[machine] {id} {why}" );
 			}
@@ -317,11 +319,10 @@ fn drive( name: &str , path: &Path , read_only: bool ) -> serde_json::Value {
 
 /// Joins the machine and the host, and waits for the first reason to end the
 /// machine. Gives a line for the log if that is not how it should end.
-async fn wait_for_end(
+pub( crate ) async fn wait_for_end(
 	child: &mut Child ,
-	process: u32 ,
 	mut words: pipe::Receiver ,
-	frames: UnixListener ,
+	machine: impl Future<Output = io::Result<UnixStream>> ,
 	host: oneshot::Receiver<BufReader<UnixStream>> ,
 	mut ending: watch::Receiver<bool> ,
 	longest: Duration ,
@@ -337,11 +338,7 @@ async fn wait_for_end(
 			}
 		};
 		let joined = async {
-			let machine = accept_from( &frames , process );
 			let ( machine , host ) = tokio::join!( machine , host );
-			// Only the first connection is the first program's. Nothing in the machine can
-			// open another one.
-			drop( frames );
 			if let ( Ok( machine ) , Ok( host ) ) = ( machine , host ) {
 				splice( machine , host ).await;
 			}
@@ -382,7 +379,7 @@ async fn accept_from( listener: &UnixListener , process: u32 ) -> io::Result<Uni
 
 /// Takes the connections that a machine opens to one door, and passes each on to
 /// the host with a line that says where it comes from.
-async fn pass_on( listener: UnixListener , process: u32 , line: Arrived , host: PathBuf ) {
+pub( crate ) async fn pass_on( listener: UnixListener , process: u32 , line: Arrived , host: PathBuf ) {
 	let mut first = serde_json::to_vec( &line ).unwrap_or_default();
 	first.push( b'\n' );
 	let ( first , host ) = ( Arc::new( first ) , Arc::new( host ) );
@@ -410,17 +407,17 @@ async fn pass_on( listener: UnixListener , process: u32 , line: Arrived , host: 
 }
 
 /// What a process takes of the machine's memory, in bytes.
-fn memory_of( process: u32 ) -> u64 {
+pub( crate ) fn memory_of( process: u32 ) -> u64 {
 	let text = fs::read_to_string( format!( "/proc/{process}/statm" ) ).unwrap_or_default();
 	let pages: u64 = text.split( ' ' ).nth( 1 ).and_then( |pages| pages.parse().ok() ).unwrap_or( 0 );
 	pages * rustix::param::page_size() as u64
 }
 
 /// The folder of one machine. It goes with everything in it.
-struct Folder( PathBuf );
+pub( crate ) struct Folder( pub PathBuf );
 
 impl Folder {
-	fn make( path: PathBuf ) -> Result<Self> {
+	pub fn make( path: PathBuf ) -> Result<Self> {
 		DirBuilder::new().mode( 0o700 ).create( &path ).context( "the folder of a sandbox" )?;
 		Ok( Self( path ) )
 	}

@@ -262,10 +262,10 @@ impl Drop for Second {
 }
 
 /// A folder that goes with everything in it.
-struct Place( PathBuf );
+pub( super ) struct Place( pub PathBuf );
 
 impl Place {
-	fn make() -> Result<Self> {
+	pub fn make() -> Result<Self> {
 		let path = Path::new( PLACE ).join( format!( "host-check-{}" , Uuid::random() ) );
 		DirBuilder::new().mode( 0o700 ).create( &path )?;
 		let place = Self( path );

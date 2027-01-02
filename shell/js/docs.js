@@ -496,9 +496,11 @@ const Docs = {
 		await this.copy( page , collection ).sync( ( verb , input ) => this.ask( page , verb , { ...input , collection: collection.name } ) , takesPlain );
 	},
 
+	// `copy` can also be how the docs were once, or what this browser knows of them. Only a Copy, and
+	// what was made from one, knows which are mirrored.
 	show( page , copy , doc , chosen ) {
 		const { list } = doc.item;
-		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } , ...copy.mirrored.has( doc.item.uuid ) && { is_mirrored: true } } , copy.dataOf( doc ) , chosen );
+		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } , ...copy.mirrored?.has( doc.item.uuid ) && { is_mirrored: true } } , copy.dataOf( doc ) , chosen );
 	},
 
 	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at , is_mirrored } , opened , chosen ) {

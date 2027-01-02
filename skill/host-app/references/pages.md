@@ -272,6 +272,16 @@ These are the services that the lambdas of the page list under [`accounts`](lamb
 
 A page publishes through [a lambda](lambdas.md#public-sites), and gives it the docs that it needs as in any other call. The first time, the host asks the person and names the address, because everybody can read what goes there. If they say no, the call gives `not_allowed`.
 
+## WebAssembly
+
+With `wasm: true` in its `config.yaml` a page can run WebAssembly, for what is too slow in JavaScript or has to give the same result as a lambda. The `.wasm` lies beside the page and is committed, as the host builds nothing.
+
+```js
+const { instance } = await WebAssembly.instantiateStreaming( fetch( "./sums.wasm" ) );
+```
+
+To run it [without a connection](#without-a-connection) too, put its bytes into a module, such as `export default "AGFzbQ..."` in Base64, and make it with `WebAssembly.instantiate( Uint8Array.from( atob( text ) , ( letter ) => letter.charCodeAt( 0 ) ) )`.
+
 ## Notifications
 
 ```js

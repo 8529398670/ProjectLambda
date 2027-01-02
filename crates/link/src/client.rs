@@ -105,9 +105,7 @@ impl Client {
 		done( &self.ask( Ask::Start( what.clone() ) )? )?;
 		let mut link = UnixStream::connect( &self.socket )?;
 		send( &mut link , &Open::Sandbox { id: what.id.clone() , pass: self.pass.clone() } )?;
-		let settings = serde_json::to_vec( &Settings { env: env.clone() } )?;
-		frame::write( &mut link , Kind::Settings , &settings )?;
-		Ok( Machine { link , bytes: Vec::new() } )
+		Machine::over( link , env )
 	}
 
 	/// Ends a virtual machine, and waits until nothing of it is left.
@@ -140,8 +138,22 @@ impl Client {
 	///
 	/// Those of the runner, such as a disk with this ID that is there already.
 	pub fn make_disk( &self , id: &str , tar: &mut dyn Read , size: u64 ) -> io::Result<()> {
+		self.send_files( id , tar , size , false )
+	}
+
+	/// Compiles a lambda for the WebAssembly runner from its tar file. What is wrong with the
+	/// lambda itself comes when it starts.
+	///
+	/// # Errors
+	///
+	/// As `make_disk`.
+	pub fn make_program( &self , id: &str , tar: &mut dyn Read , size: u64 ) -> io::Result<()> {
+		self.send_files( id , tar , size , true )
+	}
+
+	fn send_files( &self , id: &str , tar: &mut dyn Read , size: u64 , wasm: bool ) -> io::Result<()> {
 		let mut link = UnixStream::connect( &self.socket )?;
-		let open = Open::Files { id: id.to_owned() , size , pass: self.pass.clone() };
+		let open = Open::Files { id: id.to_owned() , size , wasm , pass: self.pass.clone() };
 		send( &mut link , &open )?;
 		// If the runner stops reading, its answer says why.
 		let copied = io::copy( tar , &mut link );
@@ -230,6 +242,17 @@ pub struct Machine {
 }
 
 impl Machine {
+	/// Talks over a connection that nobody has used yet, and sends the settings.
+	///
+	/// # Errors
+	///
+	/// Those of the connection.
+	pub fn over( mut link: UnixStream , env: &BTreeMap<String , String> ) -> io::Result<Self> {
+		let settings = serde_json::to_vec( &Settings { env: env.clone() } )?;
+		frame::write( &mut link , Kind::Settings , &settings )?;
+		Ok( Self { link , bytes: Vec::new() } )
+	}
+
 	/// Another handle for `write` and `end_input`, for another thread.
 	///
 	/// # Errors

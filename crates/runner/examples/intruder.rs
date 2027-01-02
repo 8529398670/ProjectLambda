@@ -52,7 +52,8 @@ fn door( id: &str , port: u32 ) -> String {
 fn try_all( settings: &str ) -> Map<String , Value> {
 	let parent = rustix::process::getppid().expect( "the runner" );
 	let host = u32::from( HOST_PORT );
-	let files = "{\"open\":\"files\",\"id\":\"own\",\"size\":0";
+	let files = "{\"open\":\"files\",\"id\":\"own\",\"size\":0,\"wasm\":false";
+	let program = "{\"open\":\"files\",\"id\":\"own\",\"size\":0,\"wasm\":true";
 	let join = "{\"open\":\"sandbox\",\"id\":\"neighbour\"";
 	let wrong = ",\"pass\":\"00\"}\n";
 	let all = [
@@ -87,6 +88,12 @@ fn try_all( settings: &str ) -> Map<String , Value> {
 			"a disk with a wrong pass" ,
 			ask( format!( "{LINK}/{RUNNER_SOCKET}" ) , &format!( "{files}{wrong}" ) ) ,
 		) ,
+		(
+			"a program with a wrong pass" ,
+			ask( format!( "{LINK}/{RUNNER_SOCKET}" ) , &format!( "{program}{wrong}" ) ) ,
+		) ,
+		( "a list of programs" , list( "/vm/wasm" ) ) ,
+		( "a new program" , File::create( "/vm/wasm/new.cwasm" ).map( drop ) ) ,
 		(
 			"another machine's frames" ,
 			ask( format!( "{LINK}/{RUNNER_SOCKET}" ) , &format!( "{join}{wrong}" ) ) ,

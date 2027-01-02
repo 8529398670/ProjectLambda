@@ -23,6 +23,7 @@ use tokio::time::{ sleep , timeout };
 use crate::disks::Disks;
 use crate::processes::{ Processes , Roots };
 use crate::vms::{ Machines , Parts };
+use crate::wasm::Programs;
 use crate::{ COMMIT , LINK , confine };
 
 /// How long a new connection may take to say what it is for.
@@ -70,7 +71,13 @@ impl Default for Places {
 	}
 }
 
-enum Sandboxes {
+struct Sandboxes {
+	others: Others ,
+	/// What needs neither.
+	programs: Arc<Programs> ,
+}
+
+enum Others {
 	Machines( Arc<Machines> ) ,
 	Processes( Arc<Processes> ) ,
 }
@@ -131,7 +138,14 @@ impl Sandboxes {
 			let given =
 				given.context( "lambdas without virtual machines are only for a packed app" )?;
 			let roots = Roots::open( &places.roots , &given , root ).await?;
-			return Ok( Self::Processes( Processes::new( roots , &places.link ).await? ) );
+			let others = Others::Processes( Processes::new( roots , &places.link ).await? );
+			let programs = Programs::open(
+				&places.roots.join( "wasm" ) ,
+				&places.sockets ,
+				&places.link ,
+				true ,
+			)?;
+			return Ok( Self { others , programs: Arc::new( programs ) } );
 		}
 		let mut needed = vec![ Path::new( "/dev/kvm" ) , firecracker , kernel , start , root ];
 		// A packed app has its images already.
@@ -141,40 +155,48 @@ impl Sandboxes {
 		}
 		let disks = Disks::open( &places.disks , given )?;
 		let machines = Machines::new( places.parts.clone() , &places.sockets , &places.link , disks )?;
-		Ok( Self::Machines( Arc::new( machines ) ) )
+		let programs =
+			Programs::open( &places.disks.join( "wasm" ) , &places.sockets , &places.link , false )?;
+		Ok( Self { others: Others::Machines( Arc::new( machines ) ) , programs: Arc::new( programs ) } )
 	}
 
 	fn join( &self , id: &str , stream: Stream ) -> Result<()> {
-		match self {
-			Self::Machines( all ) => all.join( id , stream ) ,
-			Self::Processes( all ) => all.join( id , stream ) ,
+		let Some( stream ) = self.programs.join( id , stream )? else { return Ok( () ) };
+		match &self.others {
+			Others::Machines( all ) => all.join( id , stream ) ,
+			Others::Processes( all ) => all.join( id , stream ) ,
 		}
 	}
 
 	async fn stop( &self , id: &str ) {
-		match self {
-			Self::Machines( all ) => all.stop( id ).await ,
-			Self::Processes( all ) => all.stop( id ).await ,
+		self.programs.stop( id ).await;
+		match &self.others {
+			Others::Machines( all ) => all.stop( id ).await ,
+			Others::Processes( all ) => all.stop( id ).await ,
 		}
 	}
 
 	async fn stop_all( &self ) {
-		match self {
-			Self::Machines( all ) => all.stop_all().await ,
-			Self::Processes( all ) => all.stop_all().await ,
+		self.programs.stop_all().await;
+		match &self.others {
+			Others::Machines( all ) => all.stop_all().await ,
+			Others::Processes( all ) => all.stop_all().await ,
 		}
 	}
 
-	async fn make( &self , id: &str , from: &mut Stream , size: u64 ) -> Result<()> {
-		match self {
-			Self::Machines( all ) => all.disks.make( id , from , size ).await ,
-			Self::Processes( all ) => all.roots.make( id , from , size ).await ,
+	async fn make( &self , id: &str , from: &mut Stream , size: u64 , wasm: bool ) -> Result<()> {
+		if wasm {
+			return self.programs.make( id , from , size ).await;
+		}
+		match &self.others {
+			Others::Machines( all ) => all.disks.make( id , from , size ).await ,
+			Others::Processes( all ) => all.roots.make( id , from , size ).await ,
 		}
 	}
 
 	/// Opens the disk of an image, for the host that packs an app.
 	async fn read( &self , id: &str ) -> Result<( tokio::fs::File , u64 )> {
-		let Self::Machines( all ) = self else { bail!( "this app is packed already" ) };
+		let Others::Machines( all ) = &self.others else { bail!( "this app is packed already" ) };
 		ensure!( id.starts_with( "image-" ) , "{id:?} is no image" );
 		let file = tokio::fs::File::open( all.disks.find( id )? ).await?;
 		let size = file.metadata().await?.len();
@@ -183,35 +205,45 @@ impl Sandboxes {
 
 	async fn answer( &self , ask: Ask , pass: &Pass ) -> Reply {
 		match ask {
-			Ask::Start( what ) => reply( match self {
-				Self::Machines( all ) => all.start( &what , pass ).await ,
-				Self::Processes( all ) => all.start( &what , pass ).await ,
+			Ask::Start( what ) if what.wasm => reply( self.programs.start( &what , pass ).await ) ,
+			Ask::Start( what ) => reply( match &self.others {
+				Others::Machines( all ) => all.start( &what , pass ).await ,
+				Others::Processes( all ) => all.start( &what , pass ).await ,
 			}) ,
 			Ask::Stop { id } => {
 				self.stop( &id ).await;
 				Reply::Done
 			}
-			Ask::Finish { id , cache , image } => match self {
-				Self::Machines( all ) => {
+			Ask::Finish { id , cache , image } => match &self.others {
+				Others::Machines( all ) => {
 					reply( all.finish( &id , cache.as_deref() , image.as_ref() ).await )
 				}
-				Self::Processes( _ ) => Reply::Failed( "nothing is built here".to_owned() ) ,
+				Others::Processes( _ ) => Reply::Failed( "nothing is built here".to_owned() ) ,
 			} ,
-			Ask::DeleteDisk { id } => reply( match self {
-				Self::Machines( all ) => all.disks.delete( &id ) ,
-				Self::Processes( all ) => all.roots.delete( &id ) ,
+			Ask::DeleteDisk { id } if self.programs.has( &id ) => reply( self.programs.delete( &id ) ) ,
+			Ask::DeleteDisk { id } => reply( match &self.others {
+				Others::Machines( all ) => all.disks.delete( &id ) ,
+				Others::Processes( all ) => all.roots.delete( &id ) ,
 			}) ,
 			Ask::ListDisks => {
-				let disks = match self {
-					Self::Machines( all ) => all.disks.list() ,
-					Self::Processes( all ) => all.roots.list() ,
+				let disks = match &self.others {
+					Others::Machines( all ) => all.disks.list() ,
+					Others::Processes( all ) => all.roots.list() ,
 				};
-				disks.map_or_else( |error| reply( Err( error ) ) , Reply::Disks )
+				let all = disks.and_then( |mut disks| {
+					disks.extend( self.programs.list()? );
+					Ok( disks )
+				});
+				all.map_or_else( |error| reply( Err( error ) ) , Reply::Disks )
 			}
-			Ask::Usage => Reply::Usage( match self {
-				Self::Machines( all ) => all.usage() ,
-				Self::Processes( all ) => all.usage() ,
-			}) ,
+			Ask::Usage => {
+				let mut usage = match &self.others {
+					Others::Machines( all ) => all.usage() ,
+					Others::Processes( all ) => all.usage() ,
+				};
+				usage.sandboxes.extend( self.programs.usage() );
+				Reply::Usage( usage )
+			}
 		}
 	}
 }
@@ -300,9 +332,9 @@ impl Runner {
 				.check( &pass )
 				.and_then( |()| self.sandboxes.join( &id , stream ) )
 				.with_context( || id ) ,
-			Open::Files { id , size , pass } => match self.check( &pass ) {
+			Open::Files { id , size , wasm , pass } => match self.check( &pass ) {
 				Ok( () ) => {
-					let made = self.sandboxes.make( &id , &mut stream , size ).await;
+					let made = self.sandboxes.make( &id , &mut stream , size , wasm ).await;
 					write_line( &mut stream , &reply( made ) ).await
 				}
 				Err( error ) => Err( error ).with_context( || id ) ,

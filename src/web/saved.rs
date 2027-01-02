@@ -61,8 +61,8 @@ struct Module {
 
 impl<'a , Find: Fn( &str ) -> Found<'a>> Files<'a , Find> {
 	/// Makes the text of a page and the hash of its import map. There is nothing for one that is
-	/// too large.
-	pub fn page( &self ) -> Option<Json> {
+	/// too large. `wasm` is whether it can run WebAssembly.
+	pub fn page( &self , wasm: bool ) -> Option<Json> {
 		let page = str::from_utf8( ( self.0 )( "index.html" )?.1 ).ok()?;
 		let tags = tags( page );
 		let mut scripts = BTreeMap::new();
@@ -95,7 +95,9 @@ impl<'a , Find: Fn( &str ) -> Found<'a>> Files<'a , Find> {
 			hash = script_hash( &map );
 			html.insert_str( first , &format!( "<script type=\"importmap\">{map}</script>" ) );
 		}
-		( html.len() <= MOST ).then( || Json::object( [ ( "html" , html.into() ) , ( "map" , hash.into() ) ] ) )
+		( html.len() <= MOST ).then( || {
+			Json::object( [ ( "html" , html.into() ) , ( "map" , hash.into() ) , ( "wasm" , wasm.into() ) ] )
+		})
 	}
 
 	/// The import map with every script that another one names.
@@ -347,7 +349,7 @@ mod tests {
 			let found = files.iter().find( |( one , _ , _ )| *one == name );
 			found.map( |( _ , kind , body )| ( *kind , body.as_bytes() ) )
 		};
-		let made = Files( find ).page().unwrap();
+		let made = Files( find ).page( false ).unwrap();
 		let Json::Object( made ) = made else { panic!( "no object" ) };
 		let text = |name| match made.get( name ) {
 			Some( Json::Text( text ) ) => text.clone() ,

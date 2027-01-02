@@ -151,8 +151,12 @@ fn every_reason_a_folder_is_not_imported() {
 
 	setup.write( "lambdas/no-main/other" , "" );
 	setup.write( "lambdas/not-executable/main" , "" );
-	setup.write( "lambdas/wasm/main.wasm" , "" );
+	setup.write( "lambdas/wasm/main.wasm" , "#!/bin/sh" );
+	setup.write( "lambdas/component/main.wasm" , "\0asm\u{d}\0\u{1}\0" );
+	setup.write( "lambdas/image/main.wasm" , "\0asm\u{1}\0\0\0" );
+	setup.write( "lambdas/image/Dockerfile" , "" );
 	setup.write( "lambdas/js/main.js" , "" );
+	setup.write( "lambdas/js/config.yaml" , "scratch: 1GB" );
 	setup.lambda( "two" , "" );
 	setup.write( "lambdas/two/main.js" , "" );
 	setup.lambda( "always" , "run: always" );
@@ -172,8 +176,10 @@ fn every_reason_a_folder_is_not_imported() {
 		( "pages/link" , "it is a link and not a folder" ) ,
 		( "lambdas/no-main" , "it has no main" ) ,
 		( "lambdas/not-executable" , "its main is not executable. Run: chmod +x main" ) ,
-		( "lambdas/wasm" , "main.wasm is not supported yet" ) ,
-		( "lambdas/js" , "main.js is not supported yet" ) ,
+		( "lambdas/wasm" , "its main.wasm is not WebAssembly" ) ,
+		( "lambdas/component" , "its main.wasm is a component" ) ,
+		( "lambdas/image" , "it has a main.wasm, which runs without an image" ) ,
+		( "lambdas/js" , "config.yaml: line 1: scratch cannot be there" ) ,
 		( "lambdas/two" , "it has more than one of main, main.js" ) ,
 		( "lambdas/always" , "config.yaml: line 1: run always is not supported yet" ) ,
 	];

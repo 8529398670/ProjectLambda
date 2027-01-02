@@ -9,6 +9,7 @@ pub mod processes;
 pub mod serve;
 pub mod try_one;
 pub mod vms;
+mod wasm;
 
 /// Which commit this was built from. The host's has to be the same.
 pub const COMMIT: &str = match option_env!( "HOST_COMMIT" ) {

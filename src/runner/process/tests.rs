@@ -11,6 +11,17 @@ use crate::repos::Snapshot;
 
 const LIMIT: u64 = 6_000_000;
 
+/// The process of a lambda that is WebAssembly or JavaScript. It gets its words from a variable, as
+/// the others belong to the test.
+#[ cfg( feature = "wasm" ) ]
+#[ test ]
+#[ ignore = "the other tests start it" ]
+fn one_program() {
+	let words: Vec<String> = serde_json::from_str( &env::var( "LAMBDA_WORDS" ).unwrap() ).unwrap();
+	let words: Vec<&str> = words.iter().map( String::as_str ).collect();
+	wasm::main( &words[ 1.. ] ).unwrap();
+}
+
 /// Packs a lambda as the host keeps it.
 fn package( name: &str ) -> NamedTempFile {
 	let repo = Path::new( env!( "CARGO_MANIFEST_DIR" ) ).join( "tests/browser/repo" );
@@ -48,6 +59,7 @@ fn start_version(
 		package ,
 		version ,
 		has_dockerfile: false ,
+		is_wasm: false ,
 		memory: 0 ,
 		cpu: 1 ,
 		scratch: 0 ,
@@ -193,6 +205,7 @@ fn stop_ends_all() {
 		package: package.path() ,
 		version ,
 		has_dockerfile: false ,
+		is_wasm: false ,
 		memory: 0 ,
 		cpu: 1 ,
 		scratch: 0 ,

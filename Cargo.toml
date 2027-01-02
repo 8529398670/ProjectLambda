@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/link", "crates/runner", "crates/guest"]
+members = ["crates/link", "crates/runner", "crates/guest", "crates/wasm"]
 # Its lambdas are built by themselves, as in any repo with apps.
-exclude = ["skill", "crates/sites"]
+exclude = ["skill", "tests", "crates/sites", "crates/quickjs"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -21,6 +21,10 @@ name = "host"
 path = "src/main.rs"
 
 [features]
+default = ["wasm"]
+# The runner for development can start main.wasm and main.js. In the images the runner's container
+# does that, so the host there is built without it.
+wasm = ["dep:wasm"]
 # The fixed paths of the container image. Only docker/Dockerfile sets it.
 container = []
 # What lets ProjectPortal manage a packed app. Only docker/pack.sh --portal sets it.
@@ -58,6 +62,7 @@ subtle = "2"
 tar = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "macros", "io-util", "sync", "process"] }
 unicode-normalization = "0.1"
+wasm = { path = "crates/wasm", optional = true }
 x-wing = { version = "0.1.1", features = ["zeroize"] }
 zeroize = { version = "1", features = ["derive"] }
 

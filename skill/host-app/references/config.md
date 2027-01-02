@@ -40,8 +40,9 @@ health: {by: title}
 | `secrets` | Lambda | The names of the secrets that it opens | None |
 | `accounts` | Lambda | The [outside services](lambdas.md#connected-accounts) that it uses for the person, by name: what it wants to be allowed there, or `key` for a service with a plain key | None |
 | `retries` | Lambda | How often a call that failed runs again, 10 at most | 0 |
-| `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2` | `256MB` and `1` |
-| `scratch` | Lambda | The size of the disk at `/scratch` | No disk |
+| `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2`. A `main.wasm` or `main.js` can have 4 GB at most, and always has one processor | `256MB` and `1`, and `64MB` for a `main.wasm` or `main.js` |
+| `scratch` | Lambda | The size of the disk at `/scratch`. Not for a `main.wasm` or `main.js` | No disk |
+| `wasm` | Page | Whether it may run [WebAssembly](pages.md#webassembly) | `false` |
 | `run` | Lambda | `fresh` for a new sandbox for each call, or `warm` | `fresh` |
 | `ready` | Lambda | Whether a sandbox waits for the next call: `auto`, `always` or `never` | `auto` |
 | `jobs_only` | Lambda | Whether each call is a job | `false` |

@@ -10,7 +10,7 @@ ARG JOBS=2
 # As in Dockerfile: only the project's own crates are compiled again.
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
-    cargo clean --release --locked --package link --package runner --package guest \
+    cargo clean --release --locked --package link --package runner --package guest --package wasm \
  && HOST_COMMIT="$COMMIT" nice -n 19 cargo build --jobs "$JOBS" --release --locked --package runner --package guest --bins --examples \
  && mkdir -p /out/start && cp target/release/runner target/release/examples/try_all target/release/examples/intruder /out/ \
  && cp target/release/guest /out/start/init \
@@ -22,8 +22,8 @@ ARG JOBS=2
 RUN rustup component add clippy
 RUN --mount=type=cache,id=projectlambda-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=projectlambda-target,target=/build/target,sharing=locked \
-    nice -n 19 cargo clippy --jobs "$JOBS" --locked --package link --package runner --package guest --all-targets -- -D warnings \
- && nice -n 19 cargo test --jobs "$JOBS" --locked --package link --package runner --package guest
+    nice -n 19 cargo clippy --jobs "$JOBS" --locked --package link --package runner --package guest --package wasm --all-targets -- -D warnings \
+ && nice -n 19 cargo test --jobs "$JOBS" --locked --package link --package runner --package guest --package wasm
 
 # The system of lambdas that have no image of their own.
 FROM alpine:3.24 AS root

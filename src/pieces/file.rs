@@ -17,8 +17,10 @@ use crate::yaml::{ self , Problem , Value };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 6 ] =
-	[ "browser" , "wasm" , "runner" , "runs_on" , "computer" , "wait_for_computer" ];
+const NOT_YET: [ &str; 4 ] = [ "browser" , "runs_on" , "computer" , "wait_for_computer" ];
+
+/// The most memory that WebAssembly can have, in bytes.
+const MOST_WASM: u64 = 4 * GB;
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
@@ -104,6 +106,8 @@ pub( crate ) struct Declared {
 	pub rebuild: bool ,
 	/// The file of a page that says what its collections hold, and where it is named.
 	pub guide: Option<( String , usize )> ,
+	/// Whether a page can run WebAssembly.
+	pub wasm: bool ,
 }
 
 /// What a lambda says about its sandboxes.
@@ -169,7 +173,8 @@ fn read_accounts( top: &Section ) -> Accounts {
 }
 
 /// Reads the file, and gives the warnings about it too. `defaults` is the file of the whole
-/// repo, or empty, and `repo` the name of that, for the short names of lambdas.
+/// repo, or empty, and `repo` the name of that, for the short names of lambdas. `is_wasm` is for a
+/// lambda that is a `main.wasm` or a `main.js`.
 ///
 /// # Errors
 ///
@@ -177,7 +182,7 @@ fn read_accounts( top: &Section ) -> Accounts {
 pub( super ) fn parse(
 	text: &str ,
 	defaults: &str ,
-	kind: PieceKind ,
+	( kind , is_wasm ): ( PieceKind , bool ) ,
 	repo: &str ,
 ) -> Result<( Declared , Vec<Note> ) , Notes> {
 	let show = |problems: Vec<Problem>| -> Vec<Note> {
@@ -186,7 +191,11 @@ pub( super ) fn parse(
 	let node = yaml::parse( text ).map_err( Note::of_settings )?;
 	let defaults = yaml::parse( defaults )
 		.map_err( |problem| Note::new( Place::Defaults , problem.line , problem.message ) )?;
-	let counts = |key: &str| kind == PieceKind::Lambda || !FOR_LAMBDAS.contains( &key );
+	// What the repo says for all of them is only for those that it can be for.
+	let counts = |key: &str| match kind {
+		PieceKind::Lambda => key != "wasm" && !( is_wasm && matches!( key , "cpu" | "scratch" ) ) ,
+		PieceKind::Page => !FOR_LAMBDAS.contains( &key ) ,
+	};
 	let node = yaml::with_defaults( node , defaults , counts );
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
@@ -290,6 +299,7 @@ pub( super ) fn parse(
 	let ( mut description , mut input , mut output ) = ( None , None , None );
 	let rebuild = top.flag( "rebuild" , true );
 	let mut guide = None;
+	let wasm = top.flag( "wasm" , false );
 
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
@@ -322,6 +332,12 @@ pub( super ) fn parse(
 			if top.has( "guide" ) {
 				top.wrong( "guide" , "is only for pages" );
 			}
+			if top.has( "wasm" ) {
+				top.wrong(
+					"wasm" ,
+					"is only for pages. A lambda that is WebAssembly is a main.wasm" ,
+				);
+			}
 			for ( name , line ) in top.list( "secrets" ).unwrap_or_default() {
 				if names::is_plain( &name ) {
 					secrets.insert( name );
@@ -344,13 +360,27 @@ pub( super ) fn parse(
 				_ => top.wrong( "run" , &format!( "must be fresh or warm, not {run:?}" ) ) ,
 			}
 			if top.has( "memory" ) {
-				needs.memory = Some( top.size( "memory" , 0 , 128 * MB , 1000 * GB ) );
+				let ( least , most ) =
+					if is_wasm { ( 64 * MB , MOST_WASM ) } else { ( 128 * MB , 1000 * GB ) };
+				needs.memory = Some( top.size( "memory" , 0 , least , most ) );
 			}
 			if top.has( "cpu" ) {
 				needs.cpu = u8::try_from( top.number( "cpu" , 1 , 1 , 32 ) ).ok();
 			}
 			if top.has( "scratch" ) {
 				needs.scratch = top.size( "scratch" , 0 , MB , 1000 * GB );
+			}
+			if is_wasm && needs.scratch > 0 {
+				top.wrong(
+					"scratch" ,
+					"cannot be there, because a main.wasm or main.js has no disk" ,
+				);
+			}
+			if is_wasm && needs.cpu.is_some_and( |cpu| cpu > 1 ) {
+				top.wrong(
+					"cpu" ,
+					"can only be 1, because a main.wasm or main.js has one thread" ,
+				);
 			}
 			needs.ready = match top.text( "ready" , "auto" ).as_str() {
 				"auto" => Ready::Auto ,
@@ -416,6 +446,7 @@ pub( super ) fn parse(
 				output ,
 				rebuild ,
 				guide ,
+				wasm ,
 			} ,
 			show( warnings ) ,
 		))
@@ -490,6 +521,38 @@ fn read_schema( top: &Section<'_> , key: &str , node: &yaml::Node ) -> Option<Sc
 #[ cfg( test ) ]
 mod tests {
 	use super::*;
+
+	/// As for a page, or a lambda with a program of its own.
+	fn parse(
+		text: &str ,
+		defaults: &str ,
+		kind: PieceKind ,
+		repo: &str ,
+	) -> Result<( Declared , Vec<Note> ) , Notes> {
+		super::parse( text , defaults , ( kind , false ) , repo )
+	}
+
+	#[ test ]
+	fn a_lambda_that_is_webassembly() {
+		let read = |text: &str , defaults: &str| {
+			super::parse( text , defaults , ( PieceKind::Lambda , true ) , "test" )
+				.map( |( declared , warnings )| ( declared.needs , warnings.len() ) )
+		};
+		let all = "memory: 200MB\ncpu: 4\nscratch: 1GB\nwasm: true";
+		let needs = Needs { memory: Some( 200 * MB ) , ..Needs::default() };
+		assert_eq!( read( "" , all ).unwrap() , ( needs , 0 ) );
+		let needs = Needs { memory: Some( 64 * MB ) , cpu: Some( 1 ) , ..Needs::default() };
+		assert_eq!( read( "memory: 64MB\ncpu: 1" , all ).unwrap() , ( needs , 0 ) );
+		for ( text , says ) in [
+			( "scratch: 1GB" , "scratch cannot be there" ) ,
+			( "cpu: 2" , "cpu can only be 1" ) ,
+			( "memory: 5GB" , "memory must be from" ) ,
+			( "run: always" , "always is not supported yet" ) ,
+		] {
+			let said = read( text , "" ).unwrap_err().0[ 0 ].to_string();
+			assert!( said.contains( says ) , "{text}: {said}" );
+		}
+	}
 
 	#[ test ]
 	fn good_files() {
@@ -580,7 +643,8 @@ mod tests {
 			( Lambda , "allowed_hosts: any\nundo: lambdas/a" , 2 , "undo cannot be there" ) ,
 			( Lambda , "allowed_hosts: [any]" , 1 , "is not the name of a site" ) ,
 			( Page , "browser: [camera]" , 1 , "browser is not supported yet" ) ,
-			( Page , "wasm: true" , 1 , "wasm is not supported yet" ) ,
+			( Page , "wasm: maybe" , 1 , "wasm must be" ) ,
+			( Lambda , "wasm: true" , 1 , "wasm is only for pages" ) ,
 			( Page , "a: 1\na: 2" , 2 , "twice" ) ,
 			( Page , "- a" , 1 , "the file must have keys" ) ,
 			( Page , "secrets: [a]" , 1 , "secrets is only for lambdas" ) ,

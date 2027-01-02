@@ -1,2 +1,3 @@
 collections:
   notes: write
+wasm: true

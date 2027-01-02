@@ -2,6 +2,8 @@
 //! sandbox: the lambda could read everything the host can.
 
 mod compile;
+#[ cfg( feature = "wasm" ) ]
+mod program;
 #[ cfg( test ) ]
 mod tests;
 
@@ -69,6 +71,11 @@ fn lock( running: &Mutex<Running> ) -> MutexGuard<'_ , Running> {
 
 impl Runner for ProcessRunner {
 	fn start( &self , what: &Start ) -> Result<Box<dyn Sandbox>> {
+		#[ cfg( feature = "wasm" ) ]
+		if what.is_wasm {
+			return self.start_program( what );
+		}
+		ensure!( !what.is_wasm , "this host was built without WebAssembly" );
 		let scratch = Scratch::make().context( "the temporary folder of a lambda" )?;
 		let ( talk , ends ) = Talk::new( what.is_warm );
 		let events = ends.events.clone();
@@ -173,7 +180,11 @@ impl Running {
 		let code = Scratch::make()?;
 		let folder = code.0.join( "code" );
 		DirBuilder::new().mode( 0o700 ).create( &folder )?;
-		if let Some( problem ) = unpack( what.package , &folder )?.filter( |_| what.has_dockerfile ) {
+		if what.is_wasm {
+			Code::write_to( &fs::read( what.package )? , &folder )?;
+		} else if let Some( problem ) =
+			unpack( what.package , &folder )?.filter( |_| what.has_dockerfile )
+		{
 			bail!( problem );
 		}
 		let code = Arc::new( code );

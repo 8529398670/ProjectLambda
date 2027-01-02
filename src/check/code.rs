@@ -8,6 +8,7 @@ use regex::{ Captures , Regex };
 
 use super::html::{ self , Attribute , Tag };
 use super::names;
+use super::one::look_at_built;
 use super::script::Script;
 use crate::outside::Hosts;
 use crate::pieces::{ Code , Declared , Note , PieceKind , Place , Read , full_name };
@@ -150,6 +151,9 @@ pub fn look( kind: PieceKind , code: &Code , read: &Read ) -> Vec<Note> {
 			( PieceKind::Lambda , _ ) => look.lambda() ,
 		}
 		found.append( &mut look.found );
+	}
+	if kind == PieceKind::Lambda {
+		found.extend( look_at_built( code , &read.declared ) );
 	}
 	found.sort_by( |one , other| ( path_of( one ) , one.line ).cmp( &( path_of( other ) , other.line ) ) );
 	found.dedup();

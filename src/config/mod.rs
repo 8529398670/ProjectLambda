@@ -246,6 +246,8 @@ pub struct Sandboxes {
 	/// What one gets whose lambda does not say.
 	pub one_memory: u64 ,
 	pub one_cpu: u8 ,
+	/// The same for one that is WebAssembly or JavaScript, in bytes.
+	pub wasm_memory: u64 ,
 	/// How long one of a lambda that is new stays ready after a call.
 	pub ready_for: Duration ,
 	/// The longest that one stays ready after a call.
@@ -569,6 +571,15 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let kinds: &[ _ ] = if pack.is_some() { &RUNNERS } else { &RUNNERS[ ..2 ] };
 	let mut sandboxes =
 		read_sandboxes( &top.child( "sandboxes" ) , kinds , read_slow( &top.child( "slow_lambdas" ) ) );
+	let wasm = top.child( "wasm" );
+	sandboxes.wasm_memory = wasm.size( "memory" , 64 * MB , 64 * MB , 4 * GB );
+	if sandboxes.wasm_memory > sandboxes.memory.saturating_sub( sandboxes.nested_memory ) {
+		wasm.wrong(
+			"memory" ,
+			"must fit into what all sandboxes get together, without the nested part" ,
+		);
+	}
+	wasm.finish();
 	let builds = read_builds( &top.child( "builds" ) );
 	let people = top.child( "people" );
 	let number = |key , usual , most| {
@@ -1084,6 +1095,7 @@ fn read_sandboxes( section: &Section , kinds: &[ ( &str , RunnerKind ) ] , slow:
 		cpu: section.number( "cpu" , 4 , 1 , 1024 ) ,
 		one_memory: one.size( "memory" , 256 * MB , 128 * MB , 1000 * GB ) ,
 		one_cpu: u8::try_from( one.number( "cpu" , 1 , 1 , 32 ) ).unwrap_or( 1 ) ,
+		wasm_memory: 64 * MB ,
 		ready_for: ready.duration( "for" , 10 * MINUTE , SECOND , DAY ) ,
 		ready_longest: ready.duration( "longest" , HOUR , SECOND , DAY ) ,
 		ready_most: most ,

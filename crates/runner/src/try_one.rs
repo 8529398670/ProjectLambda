@@ -37,7 +37,13 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 	let id = format!( "try-{}" , process::id() );
 	// One is left if this was killed.
 	client.delete_disk( &id )?;
-	client.make_disk( &id , &mut &tar[ .. ] , tar.len() as u64 )?;
+	let wasm = [ "main.wasm" , "main.js" ].iter().any( |name| folder.join( name ).exists() );
+	let ( files , size ) = ( &mut &tar[ .. ] , tar.len() as u64 );
+	if wasm {
+		client.make_program( &id , files , size )?;
+	} else {
+		client.make_disk( &id , files , size )?;
+	}
 	let start = Start {
 		id: id.clone() ,
 		root: None ,
@@ -47,6 +53,7 @@ pub fn run( folder: &Path , options: &[ &str ] ) -> Result<ExitCode> {
 		cpu ,
 		longest ,
 		build: None ,
+		wasm ,
 	};
 	let began = Instant::now();
 	let ended =

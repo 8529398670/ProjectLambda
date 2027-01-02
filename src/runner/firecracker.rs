@@ -116,6 +116,7 @@ impl Runner for FirecrackerRunner {
 			cpu: what.cpu ,
 			longest: what.longest.as_secs() ,
 			build: None ,
+			wasm: what.is_wasm ,
 		};
 		let machine = link.client.start( &start , &env )?;
 		let ( mut input , connection ) = ( machine.input()? , machine.link().try_clone()? );
@@ -336,14 +337,19 @@ impl FirecrackerRunner {
 }
 
 impl Link {
-	/// Makes the disk of a lambda if it is not there yet, and gives its name.
+	/// Makes the disk of a lambda, or compiles it, if it is not there yet, and gives its name.
 	fn disk( &self , what: &Start ) -> Result<String> {
 		let name = disk_of( what.version );
 		// Whoever wants the same one waits here until it is made.
 		let mut disks = lock( &self.disks );
 		if !disks.contains( &name ) {
 			let tar = fs::read( what.package ).context( "the files of the lambda" )?;
-			self.client.make_disk( &name , &mut &tar[ .. ] , tar.len() as u64 )?;
+			let ( files , size ) = ( &mut &tar[ .. ] , tar.len() as u64 );
+			if what.is_wasm {
+				self.client.make_program( &name , files , size )?;
+			} else {
+				self.client.make_disk( &name , files , size )?;
+			}
 			disks.insert( name.clone() );
 		}
 		Ok( name )
@@ -371,6 +377,7 @@ impl Link {
 			cpu: BUILD_CPU ,
 			longest: what.longest.as_secs() ,
 			build: Some( link::Build { cache: Some( cache.clone() ) , disk: what.disk } ) ,
+			wasm: false ,
 		};
 		let machine = self.client.start( &start , &BTreeMap::new() )?;
 		let ended = watch_build( machine , log , goes_on );
@@ -468,7 +475,7 @@ fn read_result( said: &[ u8 ] ) -> Result<( u64 , BTreeMap<String , String> )> {
 }
 
 /// Passes on what a machine says until it ends, or until nobody listens.
-fn listen( mut machine: Machine , events: &SyncSender<Event> ) {
+pub( super ) fn listen( mut machine: Machine , events: &SyncSender<Event> ) {
 	loop {
 		let event = match machine.hear() {
 			Ok( Said::Ready ) => Event::Ready ,

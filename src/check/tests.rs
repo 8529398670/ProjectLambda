@@ -97,6 +97,38 @@ fn a_good_repo() {
 	);
 }
 
+/// A lambda whose source is beside its main.wasm says which files that one was built from.
+#[ test ]
+fn a_program_that_is_older_than_its_source() {
+	let repo = Repo::good();
+	let config = "description: Adds\ninput: {type: object}\nshared: [shared/dates]\n";
+	repo.write( "lambdas/sums/config.yaml" , config );
+	repo.write( "lambdas/sums/Cargo.toml" , "" );
+	repo.write( "lambdas/sums/src/main.rs" , "fn main() {}\n" );
+	repo.write( "lambdas/sums/main.wasm" , "\0asm\u{1}\0\0\0" );
+	let warns = |why: &str| {
+		let ( is_good , out ) = repo.check();
+		assert!( is_good && out.starts_with( "lambdas/sums/main.wasm: warning: " ) , "{out}" );
+		assert!( out.contains( why ) && out.contains( "1 warning" ) , "{out}" );
+	};
+	let build = || {
+		let mut out = Vec::new();
+		built_from( repo.0.path() , "lambdas/sums" , &mut out ).unwrap();
+		repo.write( "lambdas/sums/main.wasm.from" , &String::from_utf8( out ).unwrap() );
+		assert!( repo.check().1.contains( "0 warnings" ) , "{}" , repo.check().1 );
+	};
+	warns( "nothing says from which files" );
+	build();
+	// Its settings are no part of it, and its shared folders are.
+	repo.add( "lambdas/sums/config.yaml" , "timeout: 5s\n" );
+	assert!( repo.check().1.contains( "0 warnings" ) );
+	repo.add( "lambdas/sums/src/main.rs" , "// More\n" );
+	warns( "built from other files" );
+	build();
+	repo.write( "shared/dates/dates.sh" , "a" );
+	warns( "built from other files" );
+}
+
 /// Each change to the good repo gives exactly one line that starts and goes on like this.
 #[ test ]
 fn every_kind_of_mistake() {
@@ -114,7 +146,7 @@ fn every_kind_of_mistake() {
 			"colections is not a setting" ,
 		) ,
 		(
-			( "+pages/board/config.yaml" , "wasm: true\n" ) ,
+			( "+pages/board/config.yaml" , "browser: [camera]\n" ) ,
 			"pages/board/config.yaml:6: error: " ,
 			"not supported yet" ,
 		) ,

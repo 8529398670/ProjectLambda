@@ -127,6 +127,7 @@ impl Setup {
 			package: PathBuf::new() ,
 			stamp: ( lambda( number ) , None ) ,
 			has_dockerfile: false ,
+			is_wasm: false ,
 			memory ,
 			cpu: 1 ,
 			scratch: 0 ,

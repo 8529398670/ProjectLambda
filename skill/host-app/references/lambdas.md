@@ -1,6 +1,6 @@
 # Lambdas
 
-A lambda is a folder in `lambdas/` with a program named `main`. The host starts it for a call in a virtual machine of its own, writes one line of JSON to its stdin and closes it, and reads one JSON object from its stdout.
+A lambda is a folder in `lambdas/` with a `main.wasm`, a `main.js` or a program named `main`. The host starts it for a call in a sandbox of its own, writes one line of JSON to its stdin and closes it, and reads one JSON object from its stdout.
 
 ```json
 {"input": {"by": "title"},
@@ -19,15 +19,67 @@ A lambda is a folder in `lambdas/` with a program named `main`. The host starts 
 - **Only the answer goes to stdout.** What is written to stderr goes to the log, line by line. For a call with end-to-end docs nothing is logged.
 - **An error for the person** has a `code` in lowercase with `_`, one plain sentence, and a `status` from 400 to 499 if the input was wrong. A crash is `lambda_failed`, and the log has the reason.
 - **`job` is there only in a job.**
+- **`address` and `key` are not there** for a `main.wasm` and a `main.js`, which reach the host in another way.
+
+## The kinds of lambda
+
+| What is in the folder | What it runs in | Choose it for |
+| --- | --- | --- |
+| `main.wasm` | WebAssembly. It starts in a few milliseconds, with `64MB` if `memory` says nothing | Nearly everything in Rust |
+| `main.js` | The same, with an engine for JavaScript | Something short. It calculates slower than Rust, by 20 times or more |
+| `main`, alone or with a `Dockerfile` | A virtual machine, which takes about a second to start | Python, other programs such as ffmpeg, threads, files on a disk |
+
+The first two have no folder, no network and no other programs. They reach the host and other sites only with the functions below. `Dockerfile` and `scratch` are not for them.
+
+### A `main.wasm`
+
+`count-words` in the example is one. Copy its `src/host.rs`, which has all that talks to the host.
+
+- **`scripts/wasm.sh`** builds every one whose source has changed, in Docker and with a fixed version of Rust. It writes `main.wasm` and `main.wasm.from` beside the source. Commit both, because the host builds nothing. `host check` warns if the source has changed since.
+- **Crates have to build for `wasm32-wasip1`.** Those that open sockets, such as `reqwest`, do not. `serde_json`, `regex`, `jiff` and most that only calculate do. Randomness and the time work as usual.
+- **Code that a page runs too** can be a crate in `shared/<name>/`. Name it in `Cargo.toml` with `path = "../../shared/<name>"`, and list it under `shared` in `config.yaml`.
+
+It imports these functions from the module `lambda_host`. A request is one line of JSON with `verb` and `input`, and each answer is the envelope that the host sends, with `status` and a `result` or an `error`.
+
+| Function | What it does |
+| --- | --- |
+| `start( text , length )` | Sends a request and gives its number. The bytes of a new file follow after the line and a `\n` |
+| `wait( request )` | Waits for the next part of the answer, and gives its length. 0 means that there is no more. `wait( 0 )` waits for any of them |
+| `which()` | The number of the request that the last part is from |
+| `read( to , length )` | Copies that part, and gives how many bytes it copied |
+| `pause( request , 1 )` | `wait( 0 )` passes this one over, until it is called with 0 |
+| `stop( request )` | Gives up on a request |
+
+Many requests can be open at the same time, and 32 of them are on their way at once.
+
+### A `main.js`
+
+It exports one function, which gets `input` and `context`. What it returns is the `result`. Other files load with `import`, such as `import { list } from "./list.js"`, and there is nothing to build.
+
+```js
+export default async ( { id } , context ) => {
+	const card = await host.call( "docs.get" , { collection: "cards" , id } );
+	const answer = await host.fetch( "https://api.example.com/check" , { method: "POST" , body: card.data.title } );
+	if ( !answer.ok ) throw Object.assign( new Error( "The check did not work." ) , { code: "no_check" } );
+	return { good: ( await answer.json() ).good };
+};
+```
+
+- **`host.call( verb , input )`** gives the result of a verb. If the host refuses, it throws a `host.Error` with `code` and `status`. Whoever called the lambda gets that one if nobody catches it, and any error with a `code` of its own.
+- **`host.fetch( url , options )`** works like `fetch`, for the sites in `allowed_hosts`.
+- **`for await ( const part of host.stream( "files.read" , { file } ) )`** reads a file part by part.
+- **What else there is**: the language itself up to modules and `async`, `console` for the log, `setTimeout`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, and `crypto` with `randomUUID` and `getRandomValues`. There is nothing from Node and no `npm`. `URL`, `Intl` and `crypto.subtle` are not there either.
 
 ## The image
+
+This is for a `main`.
 
 | Language | What the folder needs |
 | --- | --- |
 | Python with only its own library | `main` with `#!/usr/bin/env python3`, executable. No `Dockerfile`. The usual image has Python 3 on Alpine and nothing else |
 | Python with packages or programs | The same, and a `Dockerfile`: `FROM python:3.14-alpine3.24`, `WORKDIR /lambda`, `RUN apk add --no-cache ffmpeg` for programs, `COPY . .`, and for packages `RUN pip install --no-cache-dir -r requirements.txt`. Name each package there with its version. `host check --run` and the tests install them on this machine too, but not the programs |
-| Rust, Go | A `Dockerfile` that compiles it, and `Cargo.lock` or `go.sum` committed |
-| JavaScript | `main` with `#!/usr/bin/env node`, and a `Dockerfile` with `FROM node:24-alpine` |
+| Go, and Rust that cannot be a `main.wasm` | A `Dockerfile` that compiles it, as `count-words-go` in the example has, and `go.sum` or `Cargo.lock` committed |
+| JavaScript with packages from `npm` | `main` with `#!/usr/bin/env node`, and a `Dockerfile` with `FROM node:24-alpine`, `WORKDIR /lambda` and `COPY . .` |
 
 - The image has to hold `/lambda/main`, executable. `ENTRYPOINT`, `CMD` and `USER` are not used.
 - `git update-index --chmod=+x lambdas/<name>/main` if Git does not know that it is executable.
@@ -36,7 +88,7 @@ A lambda is a folder in `lambdas/` with a program named `main`. The host starts 
 
 ## Using the host
 
-Everything is one POST to `address` with `key`, `request_id` and `action_id` from the context, a `verb` and its `input`. The answer has a `status` and either a `result` or an `error`. The module `host` in each example does that. Keep all of it there, so that the rest of the lambda never knows how the host is reached.
+A `main.wasm` and a `main.js` name a verb and its input, as above. For a `main` everything is one POST to `address` with `key`, `request_id` and `action_id` from the context, a `verb` and its `input`. The answer has a `status` and either a `result` or an `error`. The module `host` in each example does that. Keep all of it there, so that the rest of the lambda never knows how the host is reached.
 
 | Verb | Input | Result |
 | --- | --- | --- |
@@ -71,7 +123,12 @@ Everything is one POST to `address` with `key`, `request_id` and `action_id` fro
 
 ## Files
 
-They are not JSON. The address is that of the API with `/file` in place of `/api`, and the key goes in `Authorization: Bearer <key>`.
+A `main.wasm` and a `main.js` use the verbs `files.read` and `files.write`:
+
+- **Read**: `files.read` takes `file`, and if wanted `size`, such as `small`, or `from` and `length` for a part of it. The first part of the answer is an envelope with `length` and `type`, and then come the bytes. In JavaScript `host.call` gives all of them at once.
+- **Write**: `files.write` takes what the header `Host-File` has below, and the bytes beside it: in JavaScript `host.call( "files.write" , { collection , doc , name , type } , bytes )`.
+
+For a `main` they are not JSON. The address is that of the API with `/file` in place of `/api`, and the key goes in `Authorization: Bearer <key>`.
 
 - **Read**: `GET …/_host/file/<id>`, with `Range` if only a part is wanted, and `?size=small` for a small copy.
 - **Write**: `POST …/_host/file` with the bytes as the body, a `Content-Length`, and the header `Host-File`: base64url without `=` of `{"collection": …, "doc": …, "name": …, "type": …}`. The answer's `result` has the `id`.
@@ -258,4 +315,4 @@ host( "sites.finish" , { "update": update } )
 
 ## Tests
 
-`tests/lambdas.py` runs any lambda against a pretend host, with docs, files and jobs. `health` in `config.yaml` is an input with which each new version is called before it goes live, in an instance of its own with empty collections. So it has to work without any docs.
+`tests/lambdas.py` runs any lambda against a pretend host, with docs, files and jobs. `ProjectLambda/scripts/run.sh call <repo> lambdas/<name>` gives one of them the call that is on its stdin. `health` in `config.yaml` is an input with which each new version is called before it goes live, in an instance of its own with empty collections. So it has to work without any docs.
