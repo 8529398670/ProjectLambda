@@ -191,7 +191,7 @@ impl Writer<'_> {
 		lists::place( self.tx , self.account , collection.id , ( group , can ) , self.now ).map( Some )
 	}
 
-	fn newest_of( &self , list: Uuid ) -> Result<Under> {
+	pub( super ) fn newest_of( &self , list: Uuid ) -> Result<Under> {
 		let found = self.sight.list( list )?.ok_or_else( Failure::sharing_changed )?;
 		Ok( Under { list , number: found.number , secret: found.secret.number } )
 	}

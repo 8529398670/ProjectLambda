@@ -756,7 +756,12 @@ impl Writer<'_> {
 }
 
 /// The ID that a doc has in its new place: its own, or its UUID if that is taken.
-fn free_id( tx: &Tx , instance: &Instance , ( to , doc ): ( Uuid , Uuid ) , id: &str ) -> Result<String> {
+pub( super ) fn free_id(
+	tx: &Tx ,
+	instance: &Instance ,
+	( to , doc ): ( Uuid , Uuid ) ,
+	id: &str ,
+) -> Result<String> {
 	let named = find( tx , instance , to , id )?;
 	let is_free = named.is_none_or( |( other , meta )| other == doc || meta.is_gone_for_good() );
 	Ok( if is_free { id.to_owned() } else { doc.to_string() } )

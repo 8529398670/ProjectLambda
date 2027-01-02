@@ -231,7 +231,7 @@ impl Carrying {
 		})
 	}
 
-	fn place_for_copies( &self , id: Uuid ) -> Result<( Uuid , Member , Arc<Instance> )> {
+	pub( super ) fn place_for_copies( &self , id: Uuid ) -> Result<( Uuid , Member , Arc<Instance> )> {
 		let nobody = || Failure::not_found( "There is no such account." );
 		let person = self.people.person_of_account( id )?.ok_or_else( nobody )?;
 		let member = self

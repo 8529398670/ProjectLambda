@@ -20,7 +20,7 @@ impl Shell<'_> {
 		self.browser.send( self.host , HOME , verb , input ).envelope()
 	}
 
-	fn get( &self , verb: &str , input: &Value ) -> Value {
+	pub( super ) fn get( &self , verb: &str , input: &Value ) -> Value {
 		let answer = self.ask( verb , input );
 		assert_eq!( answer[ "status" ] , 200 , "{verb}: {answer}" );
 		answer[ "result" ].clone()

@@ -99,6 +99,9 @@ pub struct About {
 	pub browser: String ,
 	/// The action that all of it takes back or does again. Only the host says that.
 	pub undoes: Option<( Uuid , Direction )> ,
+	/// Who did it on the other side of a mirror. Only the host says that.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	pub through: Option<String> ,
 }
 
 impl About {
@@ -650,12 +653,13 @@ pub fn next(
 		let found = before( tx , account , app , last , 50 )?;
 		let Some( ( _ , oldest ) ) = found.last() else { return Ok( None ) };
 		last = Some( oldest.number );
-		let is_next =
-			|action: &Action| {
-				action.undoes.is_none()
+		let is_next = |action: &Action| {
+			action.undoes.is_none()
+					// What came from the other side of a mirror is nothing that this person did.
+					&& action.about.through.is_none()
 					&& !action.is_undone && !action.is_passed
 					&& action.steps > 0 && action.maker.key() == key
-			};
+		};
 		for ( id , action ) in found {
 			if is_next( &action ) && has_any( &action )? {
 				return Ok( Some( ( id , action ) ) );

@@ -384,7 +384,7 @@ fn known_sealed_values() {
 			_ => {}
 		}
 	}
-	assert_eq!( labels.len() , 24 );
+	assert_eq!( labels.len() , 25 );
 }
 
 #[ test ]
@@ -407,7 +407,7 @@ fn known_boxes() {
 		);
 		assert_eq!( open_box( &pair , label , &fields , &sealed ).unwrap() , value , "{label}" );
 	}
-	assert_eq!( lines( &known , "boxes" ).len() , 14 );
+	assert_eq!( lines( &known , "boxes" ).len() , 15 );
 }
 
 #[ test ]
@@ -539,6 +539,15 @@ fn known_signatures() {
 				let [ offer , from , to ] = [ 0 , 1 , 2 ].map( |at| uuid( &fields[ at ] ) );
 				Statement::copy_offer( offer , from , to , fields[ 3 ].as_str().unwrap() )
 			}
+			"mirror.agree" => {
+				let [ mirror , from , to ] = [ 0 , 1 , 2 ].map( |at| uuid( &fields[ at ] ) );
+				Statement::mirror_agree( mirror , from , to , fields[ 3 ].as_str().unwrap() )
+			}
+			"mirror.change" => {
+				// The hash is that of a known text.
+				let [ mirror , doc , to ] = [ 0 , 1 , 3 ].map( |at| uuid( &fields[ at ] ) );
+				Statement::mirror_change( mirror , doc , fields[ 2 ].as_u64().unwrap() , to , b"said" )
+			}
 			"carry.part" => {
 				let is_copy = |line: &&serde_json::Value| line[ "label" ] == "carry.copy";
 				let sealed =
@@ -577,7 +586,7 @@ fn known_signatures() {
 		assert_eq!( signer.public().check( &statement , &signature ) , Ok( () ) );
 		labels.insert( label );
 	}
-	assert_eq!( labels.len() , 26 );
+	assert_eq!( labels.len() , 28 );
 }
 
 #[ test ]

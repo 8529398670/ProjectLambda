@@ -375,6 +375,14 @@ impl Failure {
 		Self::new( 403 , "mirrors_off" , message )
 	}
 
+	/// For a change of a doc that only follows somebody else's.
+	#[ must_use ]
+	pub fn mirrored() -> Self {
+		let message =
+			"This doc follows the one of somebody else. Make a copy of it to change that.";
+		Self::new( 403 , "mirrored" , message )
+	}
+
 	/// For a change of many people that would not do any more what its preview said.
 	#[ must_use ]
 	pub fn other_outcome() -> Self {

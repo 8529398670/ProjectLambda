@@ -60,6 +60,7 @@ history:
   was_deleted: deleted
   was_restored: brought back
   from: "{time} · {browser}"
+  through: "{time} · {name}, through a mirror"
   who: Done by
   everybody: Everybody
   only_me: Only me
@@ -982,9 +983,9 @@ copies:
   of_person: Copy their docs for somebody
   of_person_help: "All of their own docs are copied. The browser of {name} does it, because the host cannot read everything. If you are not the owner, they are asked first."
   asked: "It goes on as soon as {name} has the host open in a browser."
-  switch_heading: Copies to other instances
-  switch_help: Somebody can send a copy to another instance only if this is on for both people.
-  switch: Can send copies to other instances, and take them
+  switch_heading: Copies and mirrors
+  switch_help: "Somebody can send a copy to another instance, or have a mirror with somebody, only if this is on for both people."
+  switch: "Can send copies to other instances, take them, and have mirrors"
   duplicate: Invite somebody like them
   duplicate_help: "The new person starts out with the same role and in the same groups, as far as you leave them ticked."
   with_limits: With the same limits
@@ -1013,6 +1014,54 @@ copies:
   progress: "{done} of {count}"
   saved: The copy is saved.
   saved_but: "The copy is saved. {count} docs had no place here."
+
+mirrors:
+  heading: Mirrors
+  link: Keep docs the same in two places
+  instead: Keep it the same in both places instead
+  body: "A mirror keeps docs the same in two accounts. Whatever changes on one side changes on the other, with its files."
+  there: Mirrors
+  offer: Offer a mirror
+  what: What it is of
+  to: With whom
+  way: Which way
+  only_there: "Only from here to there"
+  and_back: "Both ways"
+  all: All of their own docs
+  of_collection: "Docs in {name}"
+  of_group: "The group {name} with everything in it"
+  of_doc: "Only one doc: {name}"
+  one_way: "From {from} to {to}"
+  both_ways: "{from} and {to}, both ways"
+  nobody: There is nobody here with whom you can have a mirror.
+  send: Offer it
+  offered: It begins once the other side says yes.
+  goes: "{count} docs go to {name}"
+  comes: "{count} docs go to {name}"
+  is_missing: The collection is not there yet, and an admin of that instance makes it by saying yes
+  help_one: "Whoever gets the docs can look at them but not change them. They can delete their copy, and then it stays away."
+  help_both: "Both can change everything. If both change the same at once, the later change counts, and the other one is in the history."
+  reads: "In these collections the host can read the docs on the other side: {names}."
+  keeps: "Either side can end it at any time. Then both keep the docs that they have, and nobody can take them back."
+  nothing_yet: There are no docs in it yet.
+  yes: Say yes
+  no: Say no
+  said_yes: The mirror begins. Docs that the host cannot read go on while both of you have the host open.
+  waits_yes: "Waits for a yes of {name}"
+  was_paused: The host was put back to an earlier time, so this waits for a yes of both sides.
+  in_step: "In step at {time}"
+  begins: It is just beginning.
+  waits_browser: "{count} docs wait for a browser of {name}"
+  waits_host: "{count} docs could not go over, and are tried again"
+  is_behind: It is not in step.
+  take_back: Take it back
+  end: End it
+  end_trash: End it and delete my copies
+  end_heading: End the mirror?
+  end_text: "Both sides keep the docs that they have, and from then on each changes only its own."
+  end_trash_text: "The copies that you got go into your trash. The other side keeps what it has."
+  ended: The mirror has ended.
+  gone: The offer is gone.
 
 limits:
   heading: Limits
@@ -1620,6 +1669,12 @@ told:
   copy_asked: "{name} asks to copy docs of yours for somebody else. Look at it and say yes or no."
   copy_offered: "{name} sent you a copy of docs. Look at it and take it, or say no."
   copy_refused: "{name} did not take the copy of your docs."
+  mirror_accepted: "{name} said yes to the mirror {what}."
+  mirror_behind: "The mirror {what} has not been in step for an hour. Look at what holds it up."
+  mirror_ended: "The mirror {what} has ended. You keep the docs that you have."
+  mirror_offered: "{name} offers you a mirror of docs. Look at it and say yes or no."
+  mirror_paused: "The mirror {what} waits, because the host was put back to an earlier time. It goes on once both of you say yes again."
+  mirror_refused: "The mirror {what} is not wanted."
   merge_apart: "{name} is a person of their own again and needs a link to sign in."
   merge_asked: "You and {name} are to become one. Open the host and say yes or no."
   merge_done: "{name} is one with the other person now."
@@ -1689,6 +1744,9 @@ activity:
   did_copies_offer: Offered a copy of docs
   did_copies_agree: Agreed to a copy of their docs
   did_copies_refuse: Ended an offer of a copy
+  did_mirrors_offer: Offered a mirror of docs
+  did_mirrors_accept: Said yes to a mirror
+  did_mirrors_end: Ended a mirror
   did_copies_switch: Switched copies to other instances on or off for somebody
   did_merges_apart: Took two accounts apart again
   did_merges_start: Made one account of two

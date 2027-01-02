@@ -171,7 +171,8 @@ const Past = {
 		return undoes ? Text.get( undoes.direction === "undo" ? "history.undid" : "history.redid" , { what: undone ? this.what( undone ) : what } ) : what;
 	},
 
-	from( { at , is_here , browser , person } ) {
+	from( { at , is_here , browser , person , through } ) {
+		if ( through ) return Text.get( "history.through" , { time: Build.time( at ) , name: through } );
 		if ( person ) return Text.get( "history.from" , { time: Build.time( at ) , browser: person } );
 		return is_here || !browser ? Build.time( at ) : Text.get( "history.from" , { time: Build.time( at ) , browser } );
 	},

@@ -39,7 +39,7 @@ const Copies = {
 		return [
 			Build.line( Text.get( "copies.body" ) , "mb-3" ),
 			takes.length > 0 && Build.card( Text.get( "copies.for_you" ) , Build.rows( takes.map( ( one ) => this.taken( one ) ) , "" ) ),
-			own.length > 0 && Build.card( Text.get( "copies.offer" ) , await this.form( own , wanted ) ),
+			own.length > 0 && Build.card( Text.get( "copies.offer" ) , await this.form( own , wanted ) , wanted && Mirrors.button( wanted ) ),
 			own.length > 0 && await Exports.person( own ),
 			gives.length > 0 && Build.card( Text.get( "copies.given" ) , Build.rows( await Promise.all( gives.map( async ( one ) => this.given( one , await this.saidOf( one ) ) ) ) , "" ) ),
 		];

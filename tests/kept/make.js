@@ -12,6 +12,7 @@ import { letIn , lookAtClients } from "./clients.js";
 import { look , lookAsOther , lookAtPeople , newestSteps , stateOf } from "./look.js";
 import { link } from "./linked.js";
 import { merge } from "./merged.js";
+import { mirror } from "./mirrored.js";
 import { move , settle } from "./moved.js";
 import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
@@ -209,6 +210,7 @@ try {
 	const leaving = await settle( host );
 	const merged = await merge( host );
 	const linked = await link( host );
+	const mirrored = await mirror( client );
 	await host.change( "encryption: end-to-end" , "encryption: host-readable" );
 	second.Connection.end( second.Connection.current );
 	await client.allow( "/test" );
@@ -245,7 +247,7 @@ try {
 	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , mirrored , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

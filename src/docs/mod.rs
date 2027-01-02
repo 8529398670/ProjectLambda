@@ -11,6 +11,7 @@ mod handing;
 mod history;
 mod holder;
 mod joining;
+pub( crate ) mod mirrored;
 mod news;
 mod once;
 mod opened;
@@ -58,7 +59,7 @@ pub( crate ) use trash::{ Due , Lost , read_cursor , show_gone , write_cursor };
 pub( crate ) use why::{ Kept , opens_doc , what_keeps , who_can_share };
 
 use std::path::PathBuf;
-use std::sync::{ Arc , OnceLock };
+use std::sync::{ Arc , Mutex , OnceLock };
 use std::time::{ Duration , Instant };
 
 use anyhow::{ Context as _ , Result };
@@ -162,6 +163,10 @@ pub struct Docs {
 	turns: Turns ,
 	/// Those of long looks at how docs were.
 	looks: Turns ,
+	/// Held by whoever takes a turn of a mirror, so that both sides stay as that one saw them.
+	mirroring: Mutex<()> ,
+	/// The docs for which a device took one, so that the other side goes on.
+	turned: Mutex<Vec<mirrored::Turned>> ,
 	/// What takes back what lambdas did elsewhere.
 	taker: OnceLock<Arc<dyn TakeBack>> ,
 }
@@ -290,7 +295,9 @@ impl Docs {
 	pub fn new( settings: Settings , people: Arc<People> ) -> Arc<Self> {
 		let ( indexes , turns ) = ( Memory::default() , Turns::new( 2 ) );
 		let looks = Turns::new( 2 ).with_most( LOOKS ).with_one_left();
-		Arc::new( Self { settings , people , indexes , turns , looks , taker: OnceLock::new() } )
+		let ( mirroring , turned ) = ( Mutex::default() , Mutex::default() );
+		let taker = OnceLock::new();
+		Arc::new( Self { settings , people , indexes , turns , looks , mirroring , turned , taker } )
 	}
 
 	/// Says what takes back what lambdas did elsewhere. There is nothing before that.

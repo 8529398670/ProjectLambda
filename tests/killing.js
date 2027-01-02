@@ -1,11 +1,13 @@
-// Kills the host at any moment while schedules, a trigger, webhooks and publishing go on. Each has to
-// run once after that, nothing that was answered may be lost, and a site is the old or the new one:
+// Kills the host at any moment while schedules, a trigger, webhooks, a mirror and publishing go on. Each
+// has to run once after that, nothing that was answered may be lost, both sides of the mirror have the
+// same docs once, and a site is the old or the new one:
 //
 //   node tests/killing.js <how often> <what the moments come from>
 import { access , readFile , writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import path from "node:path";
 import { TestHost } from "./browser/host.js";
+import { allowFor } from "./browser/mover.js";
 import { randomly } from "./browser/random.js";
 
 const ROUNDS = Number( process.argv[ 2 ] ?? 6 );
@@ -16,7 +18,7 @@ const host = await TestHost.start( { hasNames: true , requests: 100000 } );
 const MOST = ROUNDS * 3;
 const MOMENTS = [ "unsure" , "missed" , "sitesOld" , "sitesNew" ];
 const wrong = [];
-const seen = { acked: 0 , unsure: 0 , missed: 0 , early: 0 , sitesNew: 0 , sitesOld: 0 , finished: 0 };
+const seen = { acked: 0 , unsure: 0 , missed: 0 , early: 0 , sitesNew: 0 , sitesOld: 0 , finished: 0 , mirrored: 0 };
 try {
 	const file = path.join( host.folder , "blog.yaml" );
 	let text = ( await readFile( path.join( import.meta.dirname , "browser/app.yaml" ) , "utf8" ) ).replace( "slug: test" , "slug: blog" ).replace( "name: Test" , "name: Blog" ) + "sites:\n";
@@ -29,16 +31,22 @@ try {
 	const me = ( await host.client.send( "accounts.list" ) ).items[ 0 ].id;
 	const app = ( await host.client.send( "my_schedules.choices" , { account: me } ) ).apps.find( ( one ) => one.name === "Blog" ).id;
 	const made = await host.client.send( "hooks.save" , { name: "shop" , account: me , app , lambda: "test/lambdas/hook" , collections: { cards: "change" } , per_minute: 6000 } );
-	const instance = made.instance?.id ?? made.instance ?? ( await host.client.page( "/blog" ) ).instance.id;
+	const instance = made.instance?.id ?? made.instance ?? ( await host.client.page( "/blog" , me ) ).instance.id;
 	const { address } = await host.client.send( "hooks.address" , { instance , name: "shop" } );
 	const hook = `http://127.0.0.1:${host.port}${new URL( address ).pathname}`;
-	let page = await host.client.page( "/blog" );
+	let page = await host.client.page( "/blog" , me );
 	await host.client.raw( page , "schedules.save" , { name: "watch" , lambda: "lambdas/echo" , changes: "cards" , collections: { cards: "read" } } );
 	await host.client.raw( page , "schedules.save" , { name: "minutely" , lambda: "lambdas/docs" , cron: "* * * * *" , collections: { cards: "read" } , input: { requests: [] } } );
+	const beside = await host.client.addAccount( instance , "Beside" );
+	await allowFor( host.client , beside , "/blog" );
+	// The browser of the owner says once which key is theirs, when it is opened.
+	await host.client.OwnerKey.keepUp( host.client.Owner.found );
+	const { items: people } = await host.client.send( "mirrors.people" , { from: me } );
+	await host.client.Mirrors.offer( me , people.find( ( { id } ) => id === beside ) , { kind: "all" } , "" , true );
 	const begun = Date.now();
 	let started = 0;
 	const add = ( id ) => ( { verb: "docs.create" , input: { collection: "cards" , id , data: { title: id } } } );
-	const ask = async ( ...requests ) => ( await host.client.raw( await host.client.page( "/blog" ) , "lambdas.call" , { lambda: "lambdas/docs" , input: { requests } } ) ).answers;
+	const ask = async ( ...requests ) => ( await host.client.raw( await host.client.page( "/blog" , me ) , "lambdas.call" , { lambda: "lambdas/docs" , input: { requests } } ) ).answers;
 	const allOf = async ( get ) => {
 		const found = [];
 		for ( let cursor = ""; ; ) {
@@ -54,10 +62,11 @@ try {
 		for ( const one of ( await host.client.send( "jobs.list" , { limit: 100 } ) ).items ) known.set( one.id , one );
 		return [ ...known.values() ];
 	};
+	const listOf = ( page ) => allOf( ( cursor ) => host.client.doc( page , "docs.list" , { collection: "cards" , limit: 500 , ...cursor && { cursor } } ) );
 	const docs = async () => {
-		page = await host.client.page( "/blog" );
-		const all = await allOf( ( cursor ) => host.client.doc( page , "docs.list" , { collection: "cards" , limit: 500 , ...cursor && { cursor } } ) );
-		return new Set( all.map( ( { id } ) => id ) );
+		page = await host.client.page( "/blog" , me );
+		// A doc from the other side of the mirror has an ID of its own here, and the same title.
+		return new Set( ( await listOf( page ) ).map( ( { id , data } ) => data.title ?? id ) );
 	};
 	const acked = new Set();
 	for ( let round = 0; round < MOST && ( round < ROUNDS || MOMENTS.some( ( name ) => !seen[ name ] ) ); round++ ) {
@@ -83,13 +92,14 @@ try {
 		})();
 		const starting = ( async () => { for ( let n = 0; goesOn && n < 25; n++ ) { await host.client.raw( page , "lambdas.start" , { lambda: "lambdas/worker" , input: { steps: [ { sleep: n % 3 / 5 } ] } , callback: { lambda: "lambdas/echo" } } ).then( () => { started++; } , () => {} ); await pause( 40 ); } } )();
 		const making = ( async () => { for ( let n = 0; goesOn && n < 6; n++ ) { const id = `p-${round}-${n}`; await host.client.doc( page , "docs.create" , { collection: "cards" , id , data: { title: id } } ).then( () => acked.add( id ) , () => {} ); await pause( 150 ); } } )();
+		const mirroring = ( async () => { const there = await host.client.page( "/blog" , beside ); for ( let n = 0; goesOn && n < 8; n++ ) { const id = `m-${round}-${n}`; await host.client.doc( there , "docs.create" , { collection: "cards" , id , data: { title: id } } ).then( () => { acked.add( id ); seen.mirrored++; } , () => {} ); await pause( 110 ); } } )().catch( () => {} );
 		let isFinished = false;
 		const publishing = pause( random( 900 ) ).then( () => publish( "new" ) ).then( () => { isFinished = true; } , () => {} );
 		await pause( 300 + random( 1900 ) );
 		await host.kill();
 		if ( Date.now() < at ) seen.missed++; else seen.early++;
 		goesOn = false;
-		await Promise.all( [ posting , making , publishing , starting ] );
+		await Promise.all( [ posting , making , mirroring , publishing , starting ] );
 		await pause( random( 1500 ) );
 		await host.relaunch();
 		// Until nothing goes on any more.
@@ -103,6 +113,9 @@ try {
 		}
 		const all = await jobs();
 		const there = await docs();
+		const sides = [ page , await host.client.page( "/blog" , beside ) ];
+		const both = await Promise.all( sides.map( async ( one ) => ( await listOf( one ) ).map( ( { data } ) => data.title ).sort().join( " " ) ) );
+		if ( both[ 0 ] !== both[ 1 ] ) wrong.push( `round ${round}: the sides of the mirror have ${both.map( ( one ) => one.split( " " ).length ).join( " and " )} docs, not the same ones` );
 		const listed = ( await paged() ).map( ( one ) => one.id );
 		if ( new Set( listed ).size !== listed.length || listed.length < all.length ) wrong.push( `round ${round}: by pages the list has ${listed.length} jobs, ${new Set( listed ).size} of them different, and there are ${all.length}` );
 		const count = ( name ) => all.filter( ( one ) => one.page === name ).length;

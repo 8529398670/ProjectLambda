@@ -904,6 +904,7 @@ const Sharing = {
 			await Granting.keepUp( page ).catch( ( error ) => console.error( error ) );
 			// A move can wait for copies.
 			await Copies.keepUp().catch( ( error ) => console.error( error ) );
+			Mirrors.watch().catch( ( error ) => console.error( error ) );
 			await Carrying.keepUp( page ).catch( ( error ) => console.error( error ) );
 			await Union.keepUp().catch( ( error ) => console.error( error ) );
 			// The question can stand for long, and nothing waits for it.

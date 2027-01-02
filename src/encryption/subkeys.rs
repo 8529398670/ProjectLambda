@@ -157,6 +157,13 @@ impl FileKey {
 		URL_SAFE_NO_PAD.encode( self.0.0 )
 	}
 
+	/// The key of the copy that a mirror makes of the file. So the two have nothing in common that
+	/// anybody sees.
+	#[ must_use ]
+	pub fn for_mirror( &self , mirror: Uuid ) -> Self {
+		Self( subkey( &self.0 , "file.copy" , Some( mirror ) ) )
+	}
+
 	/// The UUID of the file, which follows from its key. So nobody can pass off a file of
 	/// another key as this one.
 	#[ must_use ]

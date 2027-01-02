@@ -144,7 +144,7 @@ For as long as [`keeping.removed`](24-config-reference.md#host) says, 30 days by
 - **Undo** on either side is an ordinary change, so it travels too. Ctrl+Z never undoes something that came in from the other side.
 - **History** shows a change from the other side with the name of whoever made it, and says that it came through a mirror. That name is all either side learns about people in the other instance.
 - **Triggers** are set off by a mirrored change like by any other, and are told that it was one. The change carries its [depth](17-calls-and-jobs.md#calls) along, so two triggers on either side of a mirror cannot set each other off forever.
-- **When the receiver is out of storage**, new docs wait and changes to existing ones still arrive. Both people are told.
+- **When the receiver is out of storage**, new docs wait and changes to existing ones still arrive. Both people are told if that lasts an hour.
 - **Errors** change nothing. The host tries again, and tells both people if a mirror has been out of step for an hour.
 
 ## End-to-end docs
@@ -152,7 +152,7 @@ For as long as [`keeping.removed`](24-config-reference.md#host) says, 30 days by
 The host cannot read these, so devices do the work.
 
 - The sender’s device seals the doc or the change to the receiver’s public key, after checking the receiver’s signed device list. The receiver’s device opens it and saves it in their own copy, with a new key and its own signature. The two do not have to be online at the same time.
-- Until both have been online, the copy shows as waiting. A clash is settled by the receiving device, by the same rules as above.
+- Until both have been online, the copy shows as waiting. A clash is settled by the device of the side that the doc is from, by the same rules as above.
 - No doc key ever leaves its instance.
 - A copy takes the mode of the collection it arrives in. If that one is host-readable, the sender is told before anything is sent. It also follows the [host escrow](10-encryption.md#host-escrow) of the place it arrives in.
 

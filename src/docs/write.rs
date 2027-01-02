@@ -14,6 +14,7 @@ use super::copies::{ Kept , body_of , copy_place };
 use super::escrow::Escrow;
 use super::fields::{ CHANGES , Changed , What };
 use super::history::read_back_to;
+use super::mirrored;
 use super::once::Once;
 use super::reader::Reader;
 use super::sealed::{ Put , feed_place };
@@ -26,6 +27,7 @@ use super::{
 };
 use crate::actions::{ self , Change as Step , How , Note , Origin , Part , Recorder , Subject , name_of };
 use crate::attached;
+use crate::carry::mirrors;
 use crate::collections::{ Collection , Encryption };
 use crate::disk::Stage;
 use crate::encryption::{ DocKey , Uuid , seal_body , wrap_doc_key };
@@ -146,6 +148,8 @@ pub( super ) struct Writer<'a> {
 	pub keeps_old: bool ,
 	/// Whether each such state is kept by itself, also if one person saves twice within minutes.
 	pub keeps_all: bool ,
+	/// Whether it is a mirror that writes. Nobody else changes a doc that only follows another one.
+	pub is_mirror: bool ,
 }
 
 impl Docs {
@@ -202,6 +206,17 @@ impl Docs {
 		}
 		// Of two values that met in one field, the history has both.
 		let keeps_all = input.flag( "keeps_all" )?;
+		// A device that plays a side of a mirror saves with the doc what that side said.
+		let of_mirror = input.optional_object( "mirror" )?.cloned().map( Input::from );
+		let _mirroring = of_mirror.is_some().then( || self.mirroring() );
+		let of_mirror = of_mirror
+			.map( |said| {
+				if call.caller.kind() != Kind::Page {
+					return Err( Failure::not_allowed( "Only the shell can do that." ).into() );
+				}
+				mirrors::read_turn( &self.people , reach , &said )
+			})
+			.transpose()?;
 		// Reading them all first keeps other writers waiting less.
 		let mut changes = Vec::new();
 		for ( index , one ) in sent.iter().enumerate() {
@@ -218,7 +233,16 @@ impl Docs {
 			});
 			changes.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
 		}
-		if changes.is_empty() {
+		if let Some( said ) = &of_mirror {
+			let is_of = |change: &Entry| match change {
+				Entry::Plain( _ ) => false ,
+				Entry::Sealed( put ) => put.doc() == said.doc ,
+			};
+			if !changes.iter().all( is_of ) {
+				return Err( Failure::bad_input( "changes" , "This is another doc." ).into() );
+			}
+		}
+		if changes.is_empty() && of_mirror.is_none() {
 			// This only asks whether it was saved before.
 			if let Some( once ) = once {
 				instance.database.view( |tx| once.check( tx , reach.account ) )?;
@@ -234,7 +258,14 @@ impl Docs {
 		if call.caller.kind() == Kind::Page {
 			origin.back_to = instance.database.view( |tx| read_back_to( tx , reach , input ) )?;
 		}
-		self.save_as( origin , call , reach , &instance , &locks , |writer| {
+		if let Some( said ) = &of_mirror {
+			said.sign( &mut origin );
+		}
+		let saved = self.save_as( origin , call , reach , &instance , &locks , |writer| {
+			if let Some( said ) = &of_mirror {
+				said.check( writer.tx )?;
+				writer.is_mirror = true;
+			}
 			if let Some( once ) = once {
 				once.check( writer.tx , reach.account )?;
 				once.note( writer.tx , reach.account )?;
@@ -252,8 +283,15 @@ impl Docs {
 				};
 				results.push( done.map_err( |error| at( error , index ) )? );
 			}
+			if let Some( said ) = &of_mirror {
+				said.save( writer.tx )?;
+			}
 			Ok( Json::object( [ ( "results" , Json::List( results ) ) ] ) )
-		})
+		})?;
+		if let Some( said ) = of_mirror {
+			self.note_turn( said.turned );
+		}
+		Ok( saved )
 	}
 
 	/// Makes the earlier state of a doc the newest one.
@@ -375,6 +413,7 @@ impl Docs {
 				recorder: who.origin.map( |origin| Recorder::new( origin , now ) ) ,
 				keeps_old: true ,
 				keeps_all: false ,
+				is_mirror: false ,
 			};
 			let done = work( &mut writer )?;
 			if let Some( recorder ) = writer.recorder.take() {
@@ -910,6 +949,10 @@ impl Writer<'_> {
 		// The owner can have changed its settings or removed it while this call waited.
 		if !self.instance.collections.is_current( collection ) {
 			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
+		}
+		// Whoever has it can delete it and bring it back, and nothing else.
+		if !self.is_mirror && meta.gone.is_none() && old.is_some_and( |old| old.gone.is_none() ) {
+			mirrored::check_open( self.tx , doc )?;
 		}
 		// Whoever stands for the owner signed it with their own key. So it is theirs from then on, and
 		// the one before is kept for when the merge is taken apart.

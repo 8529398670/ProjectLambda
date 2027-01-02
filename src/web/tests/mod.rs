@@ -29,6 +29,7 @@ mod manage;
 mod mcp;
 mod meddled;
 mod members;
+mod mirrors;
 mod moves;
 mod notices;
 mod packing;

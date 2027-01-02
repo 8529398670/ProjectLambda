@@ -327,6 +327,7 @@ impl People {
 		services::forget_account( tx , id )?;
 		notices::forget_account( tx , account.person , id )?;
 		carry::forget_offers( tx , id )?;
+		carry::forget_mirrors( tx , id )?;
 		for ( place , mut rights ) in tx.all::<super::app_rights::Rights>( APP_RIGHTS )? {
 			if rights.forget( id ) {
 				tx.put( APP_RIGHTS , &place , &rights )?;

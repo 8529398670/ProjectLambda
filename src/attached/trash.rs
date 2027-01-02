@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use super::record::{ Record , find , mark , remove , unlink };
 use super::undo::note_change;
-use super::{ Attached , From , LONGEST_WAIT , STEP , read_id };
+use super::{ Attached , From , LONGEST_WAIT , STEP , check_free , read_id };
 use crate::actions::FileChange;
 use crate::backup::early;
 use crate::collections::Collection;
@@ -115,7 +115,8 @@ impl Attached {
 	pub( super ) fn restore( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		let work = |tx: &WriteTx| {
-			let ( _ , record ) = find_gone( tx , &from , id , Access::Write )?;
+			let ( holder , record ) = find_gone( tx , &from , id , Access::Write )?;
+			check_free( tx , call , input , holder.doc )?;
 			mark( tx , id , &record , None )?;
 			note_change( tx , call , &from , id , FileChange::Restored )
 		};

@@ -96,6 +96,8 @@ const Docs = {
 
 		if ( !waits && await Away.look() && !Away.isUpdating ) throw Waiting.offline();
 		const isBatch = verb === "docs.batch";
+		// What a side of a mirror does is the shell's alone to say.
+		if ( ( input.mirror ?? null ) !== null ) throw Fields.wrong( "mirror" , "A page cannot say that." );
 		const changes = isBatch ? this.readBatch( page , input ) : [ this.readChange( page , verb , input ) ];
 		let mustWait = false;
 		try { await Sharing.mayPlace( page , changes ); } catch ( error ) {
@@ -474,7 +476,10 @@ const Docs = {
 		const asked = ++Copy.clock;
 		const answer = await this.ask( page , "docs.get" , { collection: collection.name , ids } );
 		const left = new Set( ids );
-		for ( const { id } of answer.items ) if ( !left.delete( id ) ) throw copy.bad( id );
+		for ( const { id , uuid , is_mirrored } of answer.items ) {
+			if ( !left.delete( id ) ) throw copy.bad( id );
+			if ( is_mirrored ) copy.mirrored.add( uuid ); else copy.mirrored.delete( uuid );
+		}
 		// The one that this browser knows with that ID was deleted, which has to be signed.
 		if ( answer.items.some( ( item ) => copy.isReplaced( item ) ) ) await this.sync( page , collection );
 		await copy.take( answer , asked , takesPlain );
@@ -493,13 +498,13 @@ const Docs = {
 
 	show( page , copy , doc , chosen ) {
 		const { list } = doc.item;
-		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } } , copy.dataOf( doc ) , chosen );
+		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } , ...copy.mirrored.has( doc.item.uuid ) && { is_mirrored: true } } , copy.dataOf( doc ) , chosen );
 	},
 
-	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at } , opened , chosen ) {
+	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at , is_mirrored } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
 		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
-		return { id , uuid , revision , mode , ...owner && { owner } , ...list && { ...by && { by } , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , data };
+		return { id , uuid , revision , mode , ...owner && { owner } , ...list && { ...by && { by } , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , ...is_mirrored && { is_mirrored } , data };
 	},
 
 	async allOf( page , collection , past ) {

@@ -25,6 +25,7 @@ const Manage = {
 		"/_host/notices": () => Bell,
 		"/_host/home-screen": () => HomeScreen,
 		"/_host/copies": () => Copies,
+		"/_host/mirrors": () => Mirrors,
 	},
 
 	// What the next screen says first, such as that something was saved.

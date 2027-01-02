@@ -31,6 +31,8 @@ class Copy {
 		this.syncedAt = 0;
 		// Whether a doc was seen that the host cannot open.
 		this.hasSealed = false;
+		// The UUIDs of the docs that only follow those of somebody else.
+		this.mirrored = new Set();
 		// Whether nothing of its docs may stay in the browser.
 		this.isOff = false;
 		// After how many seconds without a change its docs delete themselves, if they do.
@@ -735,9 +737,10 @@ class Copy {
 	// doc and the changes, or is null in a collection where nothing is. `to` is a list that it
 	// goes to. Without one, it stays under the one that it has.
 	// `had` are the keys of the files of a doc that the host could read until now.
-	async seal( before , id , data , deleted , { action_id: action , label } , about , to = before?.list?.id , had = null ) {
+	// `made` is the UUID of a new one.
+	async seal( before , id , data , deleted , { action_id: action , label } , about , to = before?.list?.id , had = null , made = Transport.newId() ) {
 		const { newest , all } = this.keys;
-		const [ uuid , revision ] = before ? [ before.uuid , before.revision + 1 ] : [ Transport.newId() , 1 ];
+		const [ uuid , revision ] = before ? [ before.uuid , before.revision + 1 ] : [ made , 1 ];
 		// The key is always a new one. A lambda may have opened the doc, and then the host saw
 		// the one before.
 		const key = Crypt.random( 32 );

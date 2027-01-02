@@ -1092,6 +1092,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 	)?;
 	carrying.register( &mut registry );
 	carrying.sweep_often()?;
+	carrying.mirror_often()?;
 	let manage = Manage::new(
 		Arc::clone( &engine ) ,
 		Arc::clone( &jobs ) ,

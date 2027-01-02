@@ -9,7 +9,7 @@ use super::escrow::Escrow;
 use super::fields::pick;
 use super::paths::Path;
 use super::read::describe;
-use super::{ Meta , doc_key , doc_place , parse_body , rights };
+use super::{ Meta , doc_key , doc_place , mirrored , parse_body , rights };
 use crate::collections::Collection;
 use crate::encryption::{ Uuid , open_body };
 use crate::json::{ Json , Object };
@@ -147,6 +147,10 @@ impl<'a> Reader<'a> {
 		let whose = Sight::new( self.tx , meta.owner );
 		let sight = self.sight.as_ref().unwrap_or( &whose );
 		let mut shown = describe( sight , meta , doc , self.hides )?;
+		// A page can offer to make one that nothing else changes.
+		if mirrored::is_locked( self.tx , doc )? {
+			shown.insert( "is_mirrored".to_owned() , true.into() );
+		}
 		if let Some( sight ) = self.sight.as_ref().filter( |_| meta.list.is_some() )
 			&& let Some( own ) = rights( sight , meta )?
 		{

@@ -4,6 +4,7 @@
 
 use std::collections::{ BTreeMap , BTreeSet , HashSet };
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{ Arc , Mutex , PoisonError };
 use std::time::{ Duration , Instant };
 use std::{ fs , io , thread };
@@ -189,6 +190,8 @@ pub struct Carrying {
 	space: Space ,
 	/// For how long a merge can be taken apart.
 	pub( super ) removed: Duration ,
+	/// Whether the mirrors were looked at since the start.
+	pub( super ) has_looked: AtomicBool ,
 	/// The moves that a thread works on.
 	busy: Mutex<HashSet<Uuid>> ,
 	#[ cfg( test ) ]
@@ -238,6 +241,7 @@ impl Carrying {
 			data_dir ,
 			space ,
 			removed ,
+			has_looked: AtomicBool::new( false ) ,
 			busy: Mutex::default() ,
 			#[ cfg( test ) ]
 			stops_at: Mutex::default() ,

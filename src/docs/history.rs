@@ -579,10 +579,11 @@ fn show_action(
 	}
 	// Where somebody else was, and with what, is for nobody but them.
 	let own = |text: &str| if is_own { text.to_owned() } else { String::new() };
+	let through = action.about.through.clone().map( |name| ( "through" , name.into() ) );
 	let undoes = action.undoes.map( |( of , direction )| {
 		Json::object( [ ( "action" , of.into() ) , ( "direction" , show_direction( direction ) ) ] )
 	});
-	Ok( Some( Json::object( [
+	let shown = [
 		( "action" , id.into() ) ,
 		( "account" , action.account.into() ) ,
 		( "is_own" , is_own.into() ) ,
@@ -600,7 +601,8 @@ fn show_action(
 		( "is_undone" , action.is_undone.into() ) ,
 		( "is_outside" , action.is_outside.into() ) ,
 		( "can_visit" , ( action.parts > 0 ).into() ) ,
-	])))
+	];
+	Ok( Some( Json::object( shown.into_iter().chain( through ) ) ) )
 }
 
 /// The moment that the changes of a batch go back to, if a shell says so.

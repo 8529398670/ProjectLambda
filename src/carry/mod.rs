@@ -3,7 +3,10 @@
 pub( crate ) mod groups;
 pub( crate ) mod journal;
 mod merge;
+mod merging;
+pub( crate ) mod mirrors;
 pub( crate ) mod offers;
+mod turns;
 mod union;
 mod verbs;
 pub( crate ) mod went;
@@ -12,6 +15,7 @@ pub use journal::Carrying;
 #[ cfg( test ) ]
 pub( crate ) use journal::State;
 pub( crate ) use journal::{ newest_of , renew_keys , whose_new };
+pub( crate ) use mirrors::{ forget_account as forget_mirrors , pause_all as pause_mirrors };
 pub( crate ) use offers::{ forget_account as forget_offers , offer_all };
 pub( crate ) use union::{ has_taken , returned_to };
 #[ cfg( test ) ]

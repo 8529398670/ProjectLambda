@@ -1,6 +1,7 @@
 //! The files that are attached to docs. Each has a key of its own and is sealed in pieces. For a
 //! page the shell seals and opens them, for a lambda the host does.
 
+mod copied;
 mod info;
 mod record;
 mod stream;
@@ -25,13 +26,17 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::Timestamp;
 
+pub( crate ) use self::copied::{
+	Brought , Shown , add_mirrored , bring_bytes , drop_mirrored , is_same_info , mark_of ,
+	shown_to_mirror ,
+};
 use self::info::{ COPIES , Info };
 use self::record::{ Gone , Record , add , mark , of_doc , save };
 pub( crate ) use self::record::{
 	all_of , copy_some , find , folder_of , piece_of , place_of_whole , remove , remove_of_collection ,
 	remove_of_doc , shown_of , sizes , sizes_of , take_in , unlink ,
 };
-pub( crate ) use self::record::{ give_to , pass_on };
+pub( crate ) use self::record::{ find as find_record , give_to , pass_on };
 use self::stream::read_sealed;
 pub use self::stream::{ FileReader , FileWriter };
 use self::undo::note_change;
@@ -40,6 +45,7 @@ use self::writers::{ Open , Writers };
 use crate::actions::{ FileChange , Origin };
 use crate::backup::{ self , What , early };
 use crate::disk::{ Space , Stage };
+use crate::docs::mirrored;
 use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
 use crate::encryption::{
 	BODY_GROWS , FileKey , Uuid , WRAPPED_KEY_SIZE , hash_piece , open_file_info , seal_file_info ,
@@ -244,6 +250,7 @@ impl Attached {
 		let work = |tx: &WriteTx| {
 			let mut holder =
 				Holder::named( tx , &from.instance , from.reach , input , Access::Write )?;
+			check_free( tx , call , input , holder.doc )?;
 			if let Some( record ) = find( tx , id )? {
 				let is_same = ( record.collection , record.doc )
 					== ( holder.collection.id , holder.doc )
@@ -312,6 +319,7 @@ impl Attached {
 						})?
 				}
 			};
+			mirrored::check_open( tx , holder.doc )?;
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let wrapped = wrap_file_key( &files.own , holder.doc , id , &key );
 			let sealed = seal_file_info( &key , id , info.write().as_bytes() );
@@ -618,6 +626,7 @@ impl Attached {
 		let for_good = input.flag( "for_good" )?;
 		let work = |tx: &WriteTx| {
 			let ( holder , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
+			check_free( tx , call , input , holder.doc )?;
 			if is_done && for_good && record.copy_of.is_none() {
 				holder.check_erase( tx , from.reach.account )?;
 			}
@@ -847,6 +856,7 @@ impl Attached {
 		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
 		let work = |tx: &WriteTx| {
 			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , true )?;
+			check_free( tx , call , input , holder.doc )?;
 			let files = Self::keys_to_show( tx , &from , &holder )?;
 			let key = files.map( |files| key_of( &files , id , &record ) ).transpose()?;
 			let sealed = if from.is_lambda {
@@ -1088,4 +1098,13 @@ fn read_id( input: &Input , name: &str ) -> Result<Uuid , Failure> {
 
 fn missing( name: &str ) -> Failure {
 	Failure::bad_input( name , &format!( "{name} is missing." ) )
+}
+
+/// Fails if the doc of a file only follows another one. The shell says when it is the mirror that
+/// brings or takes the file.
+fn check_free( tx: &Tx , call: &Call , input: &Input , doc: Uuid ) -> Result<()> {
+	if call.caller.kind() == Kind::Page && input.flag( "mirror" )? {
+		return Ok( () );
+	}
+	mirrored::check_open( tx , doc )
 }

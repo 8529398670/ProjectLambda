@@ -43,6 +43,12 @@ impl Path {
 		Self( vec![ name.to_owned() ] )
 	}
 
+	/// The field with this name in the object that is here.
+	#[ must_use ]
+	pub fn inside( &self , name: &str ) -> Self {
+		Self( self.0.iter().cloned().chain( [ name.to_owned() ] ).collect() )
+	}
+
 	/// How many objects on the way to the field are not there.
 	#[ must_use ]
 	pub fn missing( &self , data: &Object ) -> usize {

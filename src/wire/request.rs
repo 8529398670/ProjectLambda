@@ -196,6 +196,7 @@ pub( super ) fn take_action( fields: &mut Object , browser: &str ) -> Result<( U
 		view: take_text( fields , "view" )?.unwrap_or_default() ,
 		label: take_text( fields , "label" )? ,
 		undoes: None ,
+		through: None ,
 		browser: browser.to_owned() ,
 	};
 	Ok( ( action_id , about.cut() ) )

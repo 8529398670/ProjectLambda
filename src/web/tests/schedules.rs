@@ -11,6 +11,7 @@ use jiff::{ SignedDuration , Timestamp };
 use serde_json::{ Value , json };
 
 use super::HOME;
+use super::accounts::Someone;
 use super::api_keys::Shell;
 use super::jobs::{ Page , code };
 use super::sign_in::{ Browser , secret_of };
@@ -954,4 +955,61 @@ fn what_came_back_meanwhile_is_not_deleted() {
 	}
 	assert_eq!( is_there() , [ false; 3 ] );
 	assert!( listed.iter().all( |one| keeping.find( one.id ).is_err() ) );
+}
+
+/// Each of two people has a trigger that changes a doc which a mirror keeps the same for both.
+#[ test ]
+fn two_on_either_side_of_a_mirror() {
+	let page = Page::open();
+	page.good( "docs.create" , &create( "sum" )[ "input" ] );
+	let instance = *page.host.people.instance_names().values().next().unwrap();
+	let kim = page.host.people.add_test_person( instance , "Kim" );
+	let kim = Someone::new( &page.host , secret_of( &kim.address ) );
+	let good = |mut answer: Value| {
+		assert_eq!( code( &answer ) , "" , "{answer}" );
+		answer[ "result" ].take()
+	};
+	let as_kim = |verb: &str , input: Value| good( kim.shell( &page.host , verb , &input ) );
+	let as_owner = |verb: &str , input: Value| good( page.screen( verb , &input ) );
+	let own = as_owner( "accounts.list" , json!( {} ) )[ "items" ][ 0 ][ "id" ].take();
+	let kims = as_kim( "accounts.list" , json!( {} ) )[ "items" ][ 0 ][ "id" ].take();
+	as_owner( "copies.switch" , json!( { "account": kims , "is_on": true } ) );
+	let what = json!( { "kind": "all" } ).to_string();
+	let offer =
+		json!( { "from": own , "to": kims , "what": what , "name": "All" , "two_way": true } );
+	let id = as_owner( "mirrors.offer" , offer )[ "id" ].take();
+	as_kim( "mirrors.accept" , json!( { "id": id , "account": kims } ) );
+	as_owner( "mirrors.accept" , json!( { "id": id , "account": own } ) );
+	page.host.carrying.mirror_round( Timestamp::now() ).unwrap();
+
+	let theirs = || {
+		let input = json!( { "collection": "a" } );
+		good( kim.page( &page.host , "docs.list" , &input ) )[ "items" ][ 0 ].take()
+	};
+	let on = |id: &Value| {
+		json!( {
+			"name": "On change" , "lambda": "lambdas/work" , "changes": "a" ,
+			"input": { "steps": [ add_one( id.as_str().unwrap() ) ] } , "collections": { "a": "change" } ,
+		})
+	};
+	page.good( "schedules.save" , &on( &json!( "sum" ) ) );
+	good( kim.page( &page.host , "schedules.save" , &on( &theirs()[ "id" ] ) ) );
+	page.good( "docs.set" , &json!( { "collection": "a" , "id": "sum" , "fields": { "y": 1 } } ) );
+
+	// Until nothing has changed for a while, also with the mirror at work.
+	let ( started , mut quiet , mut before ) = ( Instant::now() , Instant::now() , Value::Null );
+	while quiet.elapsed() < Duration::from_secs( 5 ) {
+		assert!( started.elapsed() < 2 * PATIENCE , "they set each other off for ever" );
+		page.host.carrying.mirror_round( Timestamp::now() ).unwrap();
+		page.host.schedules.round( Timestamp::now() );
+		let now = page.count( "sum" );
+		if now != before {
+			( quiet , before ) = ( Instant::now() , now );
+		}
+		sleep( Duration::from_millis( 100 ) );
+	}
+	// Both ran, more than once, and each run counts on both sides.
+	let sum = before.as_i64().unwrap();
+	assert!( ( 4..=40 ).contains( &sum ) , "{sum}" );
+	assert_eq!( theirs()[ "data" ][ "x" ] , before );
 }

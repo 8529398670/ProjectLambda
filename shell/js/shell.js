@@ -229,6 +229,7 @@ const Shell = {
 		Carrying.keepUp().catch( ( error ) => console.error( error ) );
 		Union.keepUp().catch( ( error ) => console.error( error ) );
 		Linked.keepUp().catch( ( error ) => console.error( error ) );
+		Mirrors.watch().catch( ( error ) => console.error( error ) );
 	},
 
 	// findMain finds out whose address this is. A browser that is signed in knows it.

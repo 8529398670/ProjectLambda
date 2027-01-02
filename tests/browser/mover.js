@@ -30,8 +30,8 @@ export async function second( client , name ) {
 }
 
 // allowFor says for somebody that the host can read what they save.
-export async function allowFor( client , account ) {
-	const page = await client.page( "/test" , account );
+export async function allowFor( client , account , path = "/test" ) {
+	const page = await client.page( path , account );
 	const { newest , all } = await client.Keys.of( page.me.id );
 	const { id } = page.collections.find( ( { name } ) => name === "cards" );
 	const signature = await client.Crypt.sign( all.get( newest ).signer , "collection.mode" , [ page.instance.id , id , 1 , 1 ] );

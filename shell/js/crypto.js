@@ -43,7 +43,9 @@ const Crypt = {
 		"escrow.keys": [ "uuid" , "uuid" , "number" ],
 		"key.subkeys": [ "uuid" , "uuid" , "number" , "uuid" ],
 		"client.key": [ "text" ],
+		"mirror.state": [ "uuid" , "uuid" ],
 		"carry.copy": [ "uuid" , "number" , "uuid" ],
+		"mirror.said": [ "uuid" , "uuid" , "number" , "uuid" ],
 		"merge.key": [ "uuid" , "uuid" , "number" ],
 	},
 	signed: {
@@ -71,6 +73,8 @@ const Crypt = {
 		"merge.yes": [ "uuid" , "hash" ],
 		"carry.part": [ "uuid" , "number" , "uuid" , "hash" ],
 		"copy.offer": [ "uuid" , "uuid" , "uuid" , "text" ],
+		"mirror.agree": [ "uuid" , "uuid" , "uuid" , "text" ],
+		"mirror.change": [ "uuid" , "uuid" , "number" , "uuid" , "hash" ],
 		"collection.mode": [ "uuid" , "uuid" , "number" , "byte" ],
 		"connection.open": [ "hash" ],
 		"holder.sign-in": [ "hash" , "boxKey" , "signKey" ],

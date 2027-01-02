@@ -33,7 +33,7 @@ const FILES_PREFIX: &str = "/_host/files/";
 pub const WORKER_PATH: &str = "/_host/worker.js";
 
 /// The shell's own addresses under /_host/.
-pub const SHELL_PAGES: [ &str; 29 ] = [
+pub const SHELL_PAGES: [ &str; 30 ] = [
 	"/_host/allow" ,
 	"/_host/services" ,
 	"/_host/sites" ,
@@ -63,6 +63,7 @@ pub const SHELL_PAGES: [ &str; 29 ] = [
 	"/_host/notices" ,
 	"/_host/home-screen" ,
 	"/_host/copies" ,
+	"/_host/mirrors" ,
 ];
 /// Behind this, with the ID of a notification, is what it is about.
 const NOTICE_PREFIX: &str = "/_host/notices/";

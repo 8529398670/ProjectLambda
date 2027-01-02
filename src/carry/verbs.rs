@@ -22,7 +22,7 @@ use crate::wire::{ Call , Failure , Input , Kind , Registry , Verb };
 pub( super ) const MOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// What goes in the activity log.
-pub( crate ) const NOTED: [ &str; 15 ] = [
+pub( crate ) const NOTED: [ &str; 18 ] = [
 	"carry.start" ,
 	"carry.stop" ,
 	"carry.rest" ,
@@ -38,11 +38,14 @@ pub( crate ) const NOTED: [ &str; 15 ] = [
 	"unions.take" ,
 	"unions.part" ,
 	"unions.return" ,
+	"mirrors.offer" ,
+	"mirrors.accept" ,
+	"mirrors.end" ,
 ];
 
 type Do = fn( &Arc<Carrying> , &Call , &Input ) -> Result<Json>;
 
-const VERBS: [ ( &str , bool , Do ); 36 ] = [
+const VERBS: [ ( &str , bool , Do ); 43 ] = [
 	( "copies.list" , false , |carrying , call , _| carrying.offers( call ) ) ,
 	( "copies.people" , false , |carrying , call , input| carrying.who_takes( call , input ) ) ,
 	( "copies.part" , false , |carrying , call , input| carrying.read_part( call , input ) ) ,
@@ -176,6 +179,25 @@ const VERBS: [ ( &str , bool , Do ); 36 ] = [
 		let name = carrying.return_union( call , input )?;
 		carrying.people.note( call , NOTED[ 14 ] , &name )?;
 		Ok( Json::Null )
+	}) ,
+	( "mirrors.list" , false , |carrying , call , _| carrying.mirrors( call ) ) ,
+	( "mirrors.due" , false , |carrying , call , input| carrying.mirrors_due( call , input ) ) ,
+	( "mirrors.ids" , false , |carrying , call , input| carrying.mirror_ids( call , input ) ) ,
+	( "mirrors.people" , false , |carrying , call , input| carrying.who_mirrors( call , input ) ) ,
+	( NOTED[ 15 ] , true , |carrying , call , input| {
+		let ( answer , about ) = carrying.offer_mirror( call , input )?;
+		carrying.people.note( call , NOTED[ 15 ] , &about )?;
+		Ok( answer )
+	}) ,
+	( NOTED[ 16 ] , true , |carrying , call , input| {
+		let ( answer , name ) = carrying.accept_mirror( call , input )?;
+		carrying.people.note( call , NOTED[ 16 ] , &name )?;
+		Ok( answer )
+	}) ,
+	( NOTED[ 17 ] , true , |carrying , call , input| {
+		let ( left , name ) = carrying.end_mirror( call , input )?;
+		carrying.people.note( call , NOTED[ 17 ] , &name )?;
+		Ok( left )
 	}) ,
 ];
 
@@ -442,5 +464,13 @@ impl Carrying {
 			before_setup: false ,
 		};
 		registry.add( verb , move |call , input| carrying.read_offered_file( call , input ) );
+		let carrying = Arc::clone( self );
+		let verb = Verb {
+			name: "mirrors.file" ,
+			callers: &[ Kind::Session ] ,
+			changes: false ,
+			before_setup: false ,
+		};
+		registry.add( verb , move |call , input| carrying.read_mirrored_file( call , input ) );
 	}
 }

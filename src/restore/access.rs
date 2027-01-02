@@ -19,6 +19,7 @@ use crate::backup::early::{ self , Kind };
 use crate::backup::keys::Saved;
 use crate::backup::standing::Standing;
 use crate::backup::{ ACCESS , LISTS_IN , Sent , What , last_access };
+use crate::carry;
 use crate::disk::Space;
 use crate::docs::{ self , Docs , Lost };
 use crate::encryption::{ HostKeys , RecordKey , SealedKind , Uuid , open_record };
@@ -260,6 +261,7 @@ pub fn apply( folder: &Path , keys: &HostKeys , access: &Access , at: Timestamp 
 		if !access.is_here {
 			tx.delete_all( IMAGES , &[] )?;
 		}
+		carry::pause_mirrors( tx )?;
 		sort_after_restore( tx )
 	})?;
 	let settings = people::Settings {

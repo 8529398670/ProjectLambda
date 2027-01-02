@@ -17,7 +17,7 @@ const Crypt = vm.runInThisContext( "Crypt" );
 await Crypt.start();
 if ( Crypt.trouble ) throw new Error( `the shell's checks failed: ${Crypt.trouble}` );
 
-const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sides" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" , "security" , "merge" , "union" , "linked" ];
+const names = [ "device" , "updating" , "connection" , "transport" , "fields" , "query" , "pick" , "picks" , "owner" , "owner_key" , "keys" , "app_keys" , "store" , "lists" , "trust" , "shared" , "back" , "right" , "firsts" , "went" , "called" , "renewing" , "granting" , "copy" , "sides" , "sharing" , "visits" , "sites" , "docs" , "files" , "links" , "stream" , "undo" , "recovery" , "sign_in" , "joining" , "carrying" , "security" , "merge" , "union" , "linked" , "merging" , "turns" , "copies" , "mirrors" ];
 const files = await Promise.all( names.map( ( name ) => read( `js/${name}.js` ) ) );
 // Each client gets a connection of its own from this.
 const load = new Function( "Text" , "navigator" , "fetch" , "location" , `${files.join( "\n" )}\n// Docs asks the page that is open, and there are no screens here.
@@ -63,7 +63,7 @@ Page.openAccount = async ( account ) => {
 	return page;
 };
 Page.openBare = Page.openAccount;
-return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying , Merge , Union , Linked };` );
+return { Picks , Shared , Sharing , Granting , Links , Trust , ListText , Device , Connection , Transport , Owner , Keys , AppKeys , Docs , Files , Page , Store , Jobs , Undo , OwnerKey , SignIn , Joining , Letting , Carrying , Merge , Union , Linked , Mirrors };` );
 
 // fetchOnce is fetch with a line of its own for each request. Node's own keeps lines open,
 // and they are no good after the host was started again.
@@ -95,6 +95,8 @@ export class Client {
 		};
 		Object.assign( client , load( { get: ( name ) => name } , { userAgent: "Node" , maxTouchPoints: 0 , locks: { request: async ( name , options , work = options ) => work( {} ) } } , go , { origin: address } ) );
 		client.Store.tell = () => {};
+		// Whoever uses it says when it goes on.
+		client.Mirrors.watch = async () => {};
 		// No other tab signs in at the same moment.
 		client.Device.dropOld = () => {};
 		// There is no IndexedDB here.

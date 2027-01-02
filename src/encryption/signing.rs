@@ -243,6 +243,28 @@ impl Statement {
 		Self::of( "copy.offer" , &parts )
 	}
 
+	/// That an account says yes to a mirror. `text` is the exact text of the agreement.
+	#[ must_use ]
+	pub fn mirror_agree( mirror: Uuid , from: Uuid , to: Uuid , text: &str ) -> Self {
+		let parts: [ &[ u8 ]; 4 ] =
+			[ mirror.as_bytes() , from.as_bytes() , to.as_bytes() , text.as_bytes() ];
+		Self::of( "mirror.agree" , &parts )
+	}
+
+	/// What a side of a mirror said of a doc of the other account, as the exact text or as it is sealed.
+	/// The doc is the one that the mirror has it from.
+	#[ must_use ]
+	pub fn mirror_change( mirror: Uuid , doc: Uuid , number: u64 , to: Uuid , said: &[ u8 ] ) -> Self {
+		let parts: [ &[ u8 ]; 5 ] = [
+			mirror.as_bytes() ,
+			doc.as_bytes() ,
+			&number.to_be_bytes() ,
+			to.as_bytes() ,
+			&hash( said ) ,
+		];
+		Self::of( "mirror.change" , &parts )
+	}
+
 	/// What the restore test says about a backup, as the exact text.
 	#[ must_use ]
 	pub fn backup_tested( text: &str ) -> Self {
