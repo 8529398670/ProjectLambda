@@ -18,6 +18,7 @@ import { makeSafer , PIN } from "./safer.js";
 import { grant , makeKeys } from "./scripts.js";
 import { publish } from "./sites.js";
 import { lookAtSchedules , plan , receive } from "./schedules.js";
+import { write } from "./written.js";
 
 const [ tree , name ] = process.argv.slice( 2 );
 if ( !tree || !name ) throw new Error( "give the folder of a version, and a name" );
@@ -240,6 +241,7 @@ try {
 	const moved = await move( host , leaving );
 	// The site is one of an app that was added after that.
 	clients.seen = await lookAtClients( host.address , client , clients.key );
+	const byLambda = await write( client );
 	// The service account is one of the people too, and the last app counts.
 	people.seen = await lookAtPeople( client , people.instance );
 	const bell = await tell( client , page );
@@ -247,7 +249,7 @@ try {
 	const incoming = await receive( client , page );
 	const seen = await look( client , page , accounts );
 	if ( seen.steps.length < newestSteps || seen.devices.length !== 2 ) throw new Error( "something is missing" );
-	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , mirrored , seen , steps };
+	const kept = { recovery: Buffer.from( client.recovery ).toString( "base64" ) , accounts , other , safer , people , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , mirrored , written: byLambda , seen , steps };
 	await host.halt();
 	await writeFile( path.join( host.folder , "kept.json" ) , JSON.stringify( kept , null , "\t" ) );
 	// Nothing in it says whose computer it was.

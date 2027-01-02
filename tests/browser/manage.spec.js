@@ -97,6 +97,25 @@ test( "a collection is made, allowed and removed" , async ( { owner } ) => {
 	await expect( owner.locator( "#problem" ) ).toContainText( "still use it" );
 });
 
+test( "a collection that only lambdas write is made, and given back" , async ( { owner } ) => {
+	await owner.goto( "/_host/collections" );
+	await button( owner , "Add a collection" ).click();
+	await body( owner ).getByLabel( "Name" , { exact: true } ).fill( "tables" );
+	await owner.getByLabel( "New docs" ).selectOption( "host-readable" );
+	await owner.getByLabel( "Only these lambdas can change docs here" ).fill( "test/lambdas/docs" );
+	await button( owner , "Save" ).click();
+	await row( owner , "tables" ).click();
+	await expect( owner.getByLabel( "Only these lambdas can change docs here" ) ).toHaveValue( "test/lambdas/docs" );
+	// Nobody has to allow what belongs to no person.
+	await expect( button( owner , "Allow" ) ).toHaveCount( 0 );
+	await owner.getByLabel( "Only these lambdas can change docs here" ).fill( "" );
+	await button( owner , "Save" ).click();
+	await row( owner , "tables" ).click();
+	await expect( owner.getByLabel( "Only these lambdas can change docs here" ) ).toHaveValue( "" );
+	await sure( owner , "Remove" );
+	await expect( row( owner , "tables" ) ).toHaveCount( 0 );
+});
+
 test( "repos, versions, and a token that stays hidden" , async ( { owner } ) => {
 	await owner.goto( "/_host/repos" );
 	await row( owner , "test/lambdas/echo" ).click();

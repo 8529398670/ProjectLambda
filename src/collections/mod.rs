@@ -33,7 +33,7 @@ use self::file::Settings;
 
 /// Whether a collection can be saved that only lambdas write. The version before the one that first
 /// has this on reads them already, so that going back a version loses nothing.
-pub( crate ) const ARE_WRITTEN: bool = cfg!( test );
+pub( crate ) const ARE_WRITTEN: bool = true;
 
 /// A group of docs with settings of its own.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
