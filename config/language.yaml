@@ -1249,6 +1249,55 @@ ask:
   save_button: Save
   leave: Leave this app
 
+uses:
+  heading: What apps can use on this device
+  body: You answered this once for each app, in this browser. Take an answer back, and the app has to ask again.
+  ask_heading: "{app}"
+  ask_camera: "{app} wants to use the camera. It starts only when you press something, and the app gets only what you take."
+  ask_microphone: "{app} wants to use the microphone. It starts only when you press something, and the app gets only what you record."
+  ask_location: "{app} wants to know where you are, now and when you press for it again. The app gets your position, and this host does not. What the app does with it is up to the app."
+  ask_follow_location: "{app} wants to follow where you are while it is open. The bar shows when it does, and a press there ends it. The app gets your position, and this host does not. What the app does with it is up to the app."
+  allow: Allow
+  refuse: Do not allow
+  camera: Camera
+  microphone: Microphone
+  location: Where you are
+  follow_location: Where you are, also while you move
+  is_allowed: Allowed
+  is_refused: Not allowed
+  take_back: Ask again
+  take_back_what: "Ask again: {what}, {app}"
+  taken_back: The app has to ask again.
+  following: The app follows where you are. The bar has a button to end that.
+  stop_following: Stop following where you are
+
+capture:
+  photo_heading: "{app}: take a picture"
+  video_heading: "{app}: record a video"
+  sound_heading: "{app}: record sound"
+  code_heading: "{app}: scan a code"
+  photo_name: Picture
+  video_name: Video
+  sound_name: Recording
+  picture: What the camera sees
+  opening: Waiting for the browser…
+  refused: This browser does not let this site use it. You can change that in the settings of the browser for this site.
+  no_device: There is no camera or microphone here.
+  in_use: It cannot be used right now. Another program may have it.
+  not_supported: This browser cannot do this. Another one may.
+  take: Take the picture
+  taken: The picture you took
+  use: Use it
+  once_more: Take another
+  turn: Other camera
+  begin: Start recording
+  stop: Stop
+  recording: Recording
+  saving: Saving…
+  ready: Done
+  keep_here: Keep it on this device
+  searching: Hold the code in front of the camera.
+
 pass:
   heading: Sign in
   body: You sign in to this app at {address}, and then come back here. If this screen comes back, this browser may not keep cookies for this address.

@@ -11,6 +11,8 @@ const Frame = {
 	// What the page is told at its start, and who answers its requests.
 	greet: null,
 	answer: null,
+	// What of the browser the page can use inside itself.
+	allow: "",
 	// Who hears which shortcut of the host was pressed in the page.
 	press: null,
 
@@ -44,9 +46,9 @@ const Frame = {
 
 	// open is the only place that makes a frame. These three permissions are all
 	// a page ever gets, and the host sends the same three as a header.
-	open( source , title , { greet , answer , press } ) {
+	open( source , title , { greet , answer , press , allow } ) {
 		this.close();
-		Object.assign( this , { greet , answer , press } );
+		Object.assign( this , { greet , answer , press , allow } );
 		this.add( source , title );
 		document.body.classList.add( "has-page" );
 	},
@@ -83,7 +85,7 @@ const Frame = {
 	make( document , title , isAround = false ) {
 		const frame = document.createElement( "iframe" );
 		if ( !isAround ) frame.setAttribute( "sandbox" , "allow-scripts allow-forms allow-modals" );
-		frame.setAttribute( "allow" , "" );
+		frame.setAttribute( "allow" , this.allow );
 		frame.setAttribute( "referrerpolicy" , "no-referrer" );
 		frame.title = title;
 		return frame;
@@ -128,7 +130,7 @@ const Frame = {
 		this.old?.remove();
 		this.leaves?.( null );
 		this.saved?.();
-		Object.assign( this , { hasUnsaved: false , element: null , locked: null , old: null , port: null , greet: null , answer: null , press: null } );
+		Object.assign( this , { hasUnsaved: false , element: null , locked: null , old: null , port: null , greet: null , answer: null , press: null , allow: "" } );
 		document.body.classList.remove( "has-page" );
 	},
 

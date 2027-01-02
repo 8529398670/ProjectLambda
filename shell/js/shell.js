@@ -52,6 +52,9 @@ const Shell = {
 		Maintenance.start();
 		Reports.start();
 		Shortcuts.start();
+		Uses.start();
+		Awake.start();
+		Place.start();
 		addEventListener( "hashchange" , () => this.beginAnew() );
 		addEventListener( "popstate" , () => this.arrive() );
 		// The browser asks in its own words, and only if something would be lost.
@@ -269,6 +272,7 @@ const Shell = {
 				if ( !isLate() ) await Devices.show();
 			}
 		} finally {
+			Uses.show();
 			if ( !isLate() ) Screen.show( "account" );
 		}
 	},

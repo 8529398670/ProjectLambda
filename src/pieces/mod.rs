@@ -143,6 +143,8 @@ pub struct Piece {
 	pub has_dockerfile: bool ,
 	/// Whether a lambda is a `main.wasm` or a `main.js`, or a page can run WebAssembly.
 	pub is_wasm: bool ,
+	/// What a page can ask the browser of a person for, such as `camera`.
+	pub browser: BTreeSet<String> ,
 	/// The texts of a page, by their dotted names.
 	pub texts: Object ,
 	/// What a page says about its collections, for Claude.
@@ -447,6 +449,7 @@ impl Pieces {
 			rebuild ,
 			guide: _ ,
 			wasm: _ ,
+			browser ,
 		} = read.declared;
 		let wanted = alias.clone().unwrap_or_else( || record.folder() );
 		let has_it = self.is_name_of( &wanted , id );
@@ -482,6 +485,7 @@ impl Pieces {
 			rebuild ,
 			has_dockerfile: read.has_dockerfile ,
 			is_wasm: read.is_wasm ,
+			browser ,
 			texts: read.texts ,
 			guide: read.guide ,
 			files: read.files ,

@@ -135,7 +135,7 @@ fn every_reason_a_folder_is_not_imported() {
 	setup.write( "pages/a b/index.html" , "" );
 	for ( name , config ) in [
 		( "broken" , "a: [" ) ,
-		( "later" , "a: 1\nbrowser: [camera]" ) ,
+		( "later" , "a: 1\nruns_on: computer" ) ,
 		( "access" , "collections: {cards: all}" ) ,
 	] {
 		setup.write( &format!( "pages/{name}/index.html" ) , "" );
@@ -169,7 +169,7 @@ fn every_reason_a_folder_is_not_imported() {
 		( "pages/Capital" , "its name can have only lowercase" ) ,
 		( "pages/a b" , "its name can have only lowercase" ) ,
 		( "pages/broken" , "config.yaml: line 2: " ) ,
-		( "pages/later" , "config.yaml: line 2: browser is not supported yet" ) ,
+		( "pages/later" , "config.yaml: line 2: runs_on is not supported yet" ) ,
 		( "pages/access" , "config.yaml: line 1: collections.cards must be read or write" ) ,
 		( "pages/texts" , "language.yaml: line 2: " ) ,
 		( "pages/large" , "its files are larger than 50 MB together" ) ,

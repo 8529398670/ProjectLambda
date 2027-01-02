@@ -235,6 +235,11 @@ fn every_verb_with_the_ids_of_someone_else() {
 		( "files.list" , files.clone() , &[ "not_found" ] ) ,
 		( "files.details" , json!( { "file": file } ) , &[ "no_file" ] ) ,
 		( "files.arrived" , json!( { "file": file } ) , &[ "no_file" ] ) ,
+		(
+			"files.trim" ,
+			json!( { "file": file , "size": 1 , "info": "AAAA" } ) ,
+			&[ "no_file" , "bad_input" ] ,
+		) ,
 		( "files.finish" , json!( { "file": file } ) , &[ "no_file" ] ) ,
 		( "files.rename" , json!( { "file": file , "info": "AAAA" } ) , &[ "no_file" , "bad_input" ] ) ,
 		( "files.cancel" , json!( { "file": file } ) , &[ "no_file" ] ) ,

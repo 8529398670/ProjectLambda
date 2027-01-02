@@ -24,7 +24,7 @@ fn headers_on_every_kind_of_path() {
 	let page = PAGE
 		.replace( "FILES" , "https://lambda.example.com/_host/files/abc_-1/" )
 		.replace( "LIB" , "https://lambda.example.com/_host/lib/" );
-	let features = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+	let features = "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()";
 	// The policy, the features, who may frame it, who may read it, and the cache.
 	let shell = [ SHELL , features , "DENY" , "" , "same-origin" , "private, no-store, no-transform" ];
 	let other = [ OTHER , "" , "DENY" , "" , "same-origin" , "private, no-store, no-transform" ];

@@ -229,7 +229,7 @@ const Bar = {
 		document.getElementById( "bar-forward" ).addEventListener( "click" , () => history.forward() );
 		// Whoever went into it with the keys and leaves it again needs it no more.
 		this.element.addEventListener( "focusout" , ( { relatedTarget } ) => {
-			if ( this.isAway && !this.element.contains( relatedTarget ) && !this.element.querySelector( "host-menu" ).isOpen ) this.element.hidden = true;
+			if ( this.isHidden && !this.element.contains( relatedTarget ) && !this.element.querySelector( "host-menu" ).isOpen ) this.element.hidden = true;
 		});
 	},
 
@@ -240,12 +240,17 @@ const Bar = {
 	// The instance is named if the person is there only because it is linked with theirs.
 	show( app , instance = "" ) {
 		document.getElementById( "bar-app" ).textContent = instance ? Text.get( "linked.bar" , { app , instance } ) : app;
-		this.element.hidden = this.isAway;
+		this.element.hidden = this.isHidden;
+	},
+
+	// While a page follows where the person is, the bar says so and stays.
+	get isHidden() {
+		return this.isAway && !Place.page;
 	},
 
 	hide( isAway ) {
 		this.isAway = isAway;
-		this.element.hidden = isAway;
+		this.element.hidden = this.isHidden;
 	},
 
 	// move takes the keys from the bar to what is below it, or back into the bar.

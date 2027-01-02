@@ -3,3 +3,4 @@ collections:
   reports: read
 lambdas: [lambdas/echo, lambdas/play, lambdas/sleeper, lambdas/docs, lambdas/docs-wasm, lambdas/docs-js, lambdas/counter, lambdas/scratch, lambdas/out, lambdas/out-js, lambdas/files, lambdas/worker, lambdas/hook, lambdas/fetcher, lambdas/post]
 allowed_hosts: [pictures.example.com]
+browser: [camera, microphone, location, follow_location, keep_awake]

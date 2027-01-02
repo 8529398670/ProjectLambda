@@ -190,6 +190,7 @@ fn the_shell_fits_together() {
 		"files.send" ,
 		"files.start" ,
 		"files.trash" ,
+		"files.trim" ,
 		"groups.delete" ,
 		"groups.join" ,
 		"groups.join_due" ,
@@ -515,6 +516,11 @@ fn the_shell_fits_together() {
 	];
 	// What a page asks for and the shell does itself, out of other verbs.
 	let of_shell = [
+		"awake.off" ,
+		"awake.on" ,
+		"camera.code" ,
+		"camera.photo" ,
+		"camera.video" ,
 		"channels.close" ,
 		"channels.open" ,
 		"docs.access" ,
@@ -531,6 +537,11 @@ fn the_shell_fits_together() {
 		"page.report" ,
 		"page.share" ,
 		"page.waiting" ,
+		"place.follow" ,
+		"place.once" ,
+		"screen.full" ,
+		"screen.part" ,
+		"sound.record" ,
 	];
 	let portal: &[ &str ] = if cfg!( feature = "portal" ) { &[ "portal.show" ] } else { &[] };
 	for name in &used {

@@ -1,7 +1,8 @@
 // A dialog of the shell itself, over a page or over one of its screens.
 const Panel = {
-	// show puts something into it, and waits until it is closed.
+	// show puts something into it, and waits until it is closed. What was in it before goes.
 	show( heading , ...inside ) {
+		Capture.end();
 		document.getElementById( "panel-heading" ).textContent = heading;
 		document.getElementById( "panel-problem" ).textContent = "";
 		const list = document.getElementById( "panel-list" );

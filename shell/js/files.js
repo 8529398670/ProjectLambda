@@ -57,7 +57,7 @@ const Files = {
 		const request = { verb , input: Past.inputOf( page , verb , input ) , ...act , idempotency_key: Transport.newId() };
 		// Only these are not the same when they are done twice.
 		if ( ![ "files.delete" , "files.restore" , "files.purge" ].includes( verb ) ) delete request.idempotency_key;
-		const uploads = [ "files.start" , "files.send" , "files.finish" ].includes( verb );
+		const uploads = [ "files.start" , "files.send" , "files.trim" , "files.finish" ].includes( verb );
 		let end = Date.now() + this.TRY_FOR;
 		for ( let tried = 0; ; tried++ ) {
 			const envelope = await Page.send( page , request , beside );
@@ -327,6 +327,71 @@ const Files = {
 			this.sending.delete( id );
 			Crypt.wipe( key );
 		}
+	},
+
+	// grow begins a file whose size nobody knows yet, such as a recording, with the most that it can
+	// have. What is pushed goes to the host as soon as a piece is full. `finish` gives what is known of
+	// the file, or fails if not all of it arrived.
+	grow( page , { name , type , most , ...input } , act ) {
+		const isStopped = () => file === "stopped";
+		let [ file , place , rest , size , number ] = [ null , null , new Blob( [] ) , 0 , 0 ];
+		const info = { name , type: this.type( { type } ) , size: most };
+		this.uploads++;
+		const send = async ( blob ) => {
+			const sealed = Crypt.seal( file.key , "file.piece" , [ file.id , number ] , await this.bytesOf( blob ) );
+			await this.ask( page , "files.send" , { file: file.id , piece: number , hash: Crypt.hashBytes( sealed ) } , sealed );
+			number++;
+		};
+		let turn = ( async () => {
+			await Waiting.untilSaved( page , Docs.collection( page , input , true ).id , input.doc );
+			place = await this.place( page , input , true );
+			file = await this.start( page , place , info , null , act );
+		})();
+		const next = ( work ) => {
+			turn = turn.then( () => { if ( !isStopped() ) return work(); } );
+			// Whoever finishes it hears of it.
+			turn.catch( () => {} );
+			return turn;
+		};
+		turn.catch( () => {} );
+		const end = () => {
+			if ( isStopped() ) return;
+			if ( file ) Crypt.wipe( file.key );
+			file = "stopped";
+			this.uploads--;
+		};
+		const drop = () => {
+			if ( file && !isStopped() ) this.ask( page , "files.cancel" , { file: file.id } ).catch( () => {} );
+			end();
+		};
+		return {
+			push: ( blob ) => {
+				next( async () => {
+					rest = new Blob( [ rest , blob ] );
+					size += blob.size;
+					while ( rest.size > file.piece ) {
+						await send( rest.slice( 0 , file.piece ) );
+						rest = rest.slice( file.piece );
+					}
+				});
+			},
+			cancel: () => { next( drop ).catch( end ); },
+			finish: async () => {
+				try {
+					await next( async () => {
+						await this.ask( page , "files.trim" , { file: file.id , size , info: this.sealInfo( file.key , file.id , { ...info , size } ) } );
+						if ( rest.size > 0 ) await send( rest );
+						await this.ask( page , "files.finish" , { file: file.id } , undefined , act );
+					});
+					const { id } = file;
+					end();
+					return this.show( place , await this.find( page , { file: id } , false ) );
+				} catch ( error ) {
+					drop();
+					throw error;
+				}
+			},
+		};
 	},
 
 	// bytesOf reads a part of a file. One that was moved or changed meanwhile cannot be read.

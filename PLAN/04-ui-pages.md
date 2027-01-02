@@ -52,7 +52,7 @@ A locked frame cannot open a tab, save a file or, in some browsers, use the came
 | Take a photo, record sound or video, scan a code, or get the location | The shell shows its own panel over the page and hands back the result. The page has to list it under `browser` |
 | Follow where the person is, such as on a map while driving | The shell follows the location and hands the page each new position, with its accuracy, speed and direction where the device knows them. The page picks between exact and saving battery. The bar shows that it is on, and a tap there stops it. The page has to list `follow_location` |
 | Keep the screen on | The shell does it, and takes it up again when the person comes back to the tab. The page has to list `keep_awake`. Where the browser cannot or the battery is low, the verb says so |
-| Use the camera or microphone live, inside its own screen | The shell passes the permission to the frame. Where the browser refuses, the verb says so with the code `not_in_frame`, and the page uses the panel instead |
+| Use the camera or microphone live, inside its own screen | Not possible. A browser gives them to no frame without an address of its own, whatever the shell allows. The page uses the panel |
 | Fill the screen | The shell hides its bar and, where the browser allows it, goes full screen |
 
 - A page can choose a file or take a dropped one without the shell.

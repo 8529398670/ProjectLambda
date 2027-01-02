@@ -19,6 +19,8 @@ const Page = {
 		"schedules.save" , "schedules.list" , "schedules.run" , "schedules.pause" , "schedules.resume" , "schedules.delete",
 		"services.list" , "services.connect" , "services.disconnect",
 		"page.undo" , "page.redo" , "page.history" , "page.step" , "page.listen",
+		"camera.photo" , "camera.video" , "camera.code" , "sound.record" , "place.once" , "place.follow" , "awake.on" , "awake.off",
+		"screen.full" , "screen.part",
 	]),
 
 	// How many requests of one page can wait at once.
@@ -189,7 +191,9 @@ const Page = {
 		const path = this.pathOf( page , page.view );
 		if ( path !== Visits.path() ) history.replaceState( history.state , "" , Visits.whole( path ) );
 		Frame.open( page.keptHere ?? this.addressOfFiles( page ) , page.app.name , {
+			allow: Uses.allowOf( page ),
 			greet: () => {
+				Uses.end();
 				Shortcuts.again();
 				Bar.hide( false );
 				Undo.forget( page );
@@ -215,11 +219,13 @@ const Page = {
 		if ( !this.current ) return;
 		this.current.isLeaving = true;
 		SharingPanel.close();
+		Uses.end();
 		Ask.drop( this.current );
 	},
 
 	close() {
 		this.current = null;
+		Uses.end();
 		Live.end();
 		Past.showLine();
 		Shortcuts.close();
@@ -276,6 +282,9 @@ const Page = {
 		}
 		if ( Object.hasOwn( Live.VERBS , verb ) ) {
 			try { return await Live.answer( page , { verb , input } ); } finally { page.waiting--; }
+		}
+		if ( Uses.has( verb ) ) {
+			try { return await Uses.answer( page , { verb , input , act } , tell , signal ); } finally { page.waiting--; }
 		}
 		if ( isOf( "page" ) ) {
 			try { return await Dialogs.answer( page , { verb , input } , signal ); } finally { page.waiting--; }

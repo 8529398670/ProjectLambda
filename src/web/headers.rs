@@ -135,9 +135,10 @@ pub fn set_headers(
 	match kind {
 		PathKind::ShellPage => {
 			set( "content-security-policy" , &shell_policy( address ) );
+			// The panels of the shell use these. No frame ever gets them.
 			set(
 				"permissions-policy" ,
-				"camera=(), microphone=(), geolocation=(), payment=(), usb=()" ,
+				"camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()" ,
 			);
 		}
 		PathKind::PageFile( files ) => {

@@ -234,6 +234,43 @@ fn an_upload_goes_on() {
 }
 
 #[ test ]
+fn a_file_whose_size_comes_last() {
+	let host = Host::new();
+	host.card( "a" , &json!( {} ) );
+	let own = Own::new( 2500 );
+	let pieces = own.pieces();
+	let mut start = own.start( "a" );
+	start[ "size" ] = 900_000.into();
+	let info = json!( { "name": "a.txt" , "type": "text/plain" , "size": 900_000 } );
+	start[ "info" ] = text( &seal_file_info( &own.key , own.id , info.to_string().as_bytes() ) ).into();
+	host.send( "files.start" , &start ).unwrap();
+	for ( at , piece ) in pieces.iter().enumerate().take( 2 ) {
+		host.piece( own.id , at , piece ).unwrap();
+	}
+	let trim = |size: u64| {
+		let info = json!( { "name": "a.txt" , "type": "text/plain" , "size": size } );
+		let info = text( &seal_file_info( &own.key , own.id , info.to_string().as_bytes() ) );
+		host.send(
+			"files.trim" ,
+			&json!( { "file": own.id.to_string() , "size": size , "info": info } ) ,
+		)
+	};
+	// It never grows, and no piece that is there is cut or left out.
+	for size in [ 900_001 , 1999 , 1000 , 0 ] {
+		assert_eq!( code( trim( size ) ) , "bad_input" , "{size}" );
+	}
+	// The answer can get lost, so it comes twice.
+	for _ in 0..2 {
+		assert_eq!( trim( 2500 ).unwrap()[ "pieces" ] , 3 );
+	}
+	assert_eq!( code( host.send( "files.finish" , &named( own.id ) ) ) , "bad_file" );
+	host.piece( own.id , 2 , &pieces[ 2 ] ).unwrap();
+	host.send( "files.finish" , &named( own.id ) ).unwrap();
+	assert!( host.download( &own ) == own.bytes );
+	assert_eq!( code( trim( 2500 ) ) , "no_file" );
+}
+
+#[ test ]
 fn pieces_that_are_wrong() {
 	let host = Host::new();
 	host.card( "a" , &json!( {} ) );

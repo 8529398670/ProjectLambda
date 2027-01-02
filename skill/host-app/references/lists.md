@@ -8,9 +8,14 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 
 | Verb | Page | Lambda |
 | --- | --- | --- |
+| `awake.off` | Yes | |
+| `awake.on` | Yes | |
 | `boxes.close` | Yes | |
 | `boxes.list` | Yes | |
 | `boxes.make` | Yes | |
+| `camera.code` | Yes | |
+| `camera.photo` | Yes | |
+| `camera.video` | Yes | |
 | `channels.close` | Yes | |
 | `channels.open` | Yes | |
 | `channels.send` | Yes | |
@@ -98,6 +103,8 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `page.waiting` | Yes | |
 | `people.find` | Yes | Yes |
 | `people.me` | Yes | Yes |
+| `place.follow` | Yes | |
+| `place.once` | Yes | |
 | `run.cancelled` | | Yes |
 | `run.outside` | | Yes |
 | `run.progress` | | Yes |
@@ -109,6 +116,8 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `schedules.resume` | Yes | Yes |
 | `schedules.run` | Yes | |
 | `schedules.save` | Yes | Yes |
+| `screen.full` | Yes | |
+| `screen.part` | Yes | |
 | `secrets.get` | | Yes |
 | `services.connect` | Yes | |
 | `services.disconnect` | Yes | |
@@ -123,6 +132,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `sites.put` | | Yes |
 | `sites.redirect` | | Yes |
 | `sites.remove` | | Yes |
+| `sound.record` | Yes | |
 
 ## Error codes
 
@@ -154,6 +164,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `host_failed` | 500 | Something went wrong in the host. |
 | `host_restarted` | 500 | The host stopped several times while this job ran, so it was given up. |
 | `id_taken` | 409 | There is already a doc with this ID. |
+| `in_use` | 409 | The camera or the microphone cannot be used right now. |
 | `is_moving` | 409 | This is being moved already. |
 | `key_ended` | 401 | This API key does not work, or it has ended. |
 | `key_expired` | 401 | The key has ended. |
@@ -171,9 +182,12 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `needs_connect` | 403 |  |
 | `needs_group` | 400 |  |
 | `needs_index` | 400 | The collection is too large to look through without an index of …. |
+| `needs_press` | 403 | This works only right after the person pressed something. |
+| `no_device` | 404 | There is no camera or microphone for this. |
 | `no_file` | 404 | There is no such file. |
 | `no_job` | 404 | There is no such job. |
 | `no_key` | 403 | This lambda was not given that doc. |
+| `no_place` | 409 | The browser does not know where it is right now. |
 | `no_room_for_nested` | 503 | The lambdas that call one another need too much memory together. |
 | `no_sandbox` | 503 | Lambdas cannot run at the moment. |
 | `no_second` | 403 | First set up codes or a passkey. |
@@ -199,6 +213,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `place_ended` | 401 | Your time in this instance is over. Ask an admin. |
 | `read_only` | 403 | You can only read here. |
 | `read_only_now` | 503 | The host is being worked on. You can read everything, and change things once it is done. |
+| `refused` | 403 | The person does not want this. |
 | `result_gone` | 410 | The result of this job is not kept any more. |
 | `role_too_low` | 403 | Your role is not high enough for this. |
 | `sandbox_ended` | 500 | The sandbox of the lambda ended before it was done. |

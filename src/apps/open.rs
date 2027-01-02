@@ -466,6 +466,7 @@ impl Apps {
 			( "key" , key.into() ) ,
 			( "key_ends" , ends.into() ) ,
 			( "text" , Json::Object( page.texts.clone() ) ) ,
+			( "browser" , page.browser.iter().cloned().collect::<Vec<_>>().into() ) ,
 			( "me" , Json::object( member.fields() ) ) ,
 			// So that a tab knows it if somebody else signs in with another one. No page gets it.
 			( "person" , signed_in.person.into() ) ,

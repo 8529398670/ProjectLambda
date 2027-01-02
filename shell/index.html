@@ -132,6 +132,12 @@
 	<script src="/_host/shell/js/undo.js" defer></script>
 	<script src="/_host/shell/js/history.js" defer></script>
 	<script src="/_host/shell/js/dialogs.js" defer></script>
+	<script src="/_host/shell/js/uses.js" defer></script>
+	<script src="/_host/shell/js/camera.js" defer></script>
+	<script src="/_host/shell/js/sound.js" defer></script>
+	<script src="/_host/shell/js/codes.js" defer></script>
+	<script src="/_host/shell/js/place.js" defer></script>
+	<script src="/_host/shell/js/awake.js" defer></script>
 	<script src="/_host/shell/js/live.js" defer></script>
 	<script src="/_host/shell/js/push_here.js" defer></script>
 	<script src="/_host/shell/js/bell.js" defer></script>
@@ -150,6 +156,7 @@
 		<button id="bar-back" type="button"><i class="bi bi-chevron-left" aria-hidden="true"></i><span class="visually-hidden" data-i18n="nav.back"></span></button>
 		<button id="bar-forward" type="button"><i class="bi bi-chevron-right" aria-hidden="true"></i><span class="visually-hidden" data-i18n="nav.forward"></span></button>
 		<span id="bar-app" class="shell-bar-app"></span>
+		<button id="bar-place" type="button" class="shell-bar-place" hidden><i class="bi bi-geo-alt-fill" aria-hidden="true"></i><span class="visually-hidden" data-i18n="uses.stop_following"></span></button>
 		<a id="bar-bell" class="is-quiet" href="/_host/notices"><i class="bi bi-bell" aria-hidden="true"></i><span class="visually-hidden" data-i18n="bell.heading"></span><span id="bell-count" class="shell-bar-count" aria-hidden="true" hidden></span></a>
 		<button id="bar-undo" type="button"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span class="visually-hidden" data-i18n="undo.undo"></span></button>
 		<button id="bar-redo" type="button"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span class="visually-hidden" data-i18n="undo.redo"></span></button>
@@ -527,6 +534,13 @@
 					<h2 class="h5" data-i18n="recovery.none_heading"></h2>
 					<p data-i18n="recovery.none_body"></p>
 					<button id="account-recovery-button" type="button" class="btn btn-primary" data-i18n="recovery.none_button"></button>
+				</div>
+			</div>
+			<div id="account-uses" class="card" hidden>
+				<div class="card-body">
+					<h2 class="h5" data-i18n="uses.heading"></h2>
+					<p data-i18n="uses.body"></p>
+					<div id="uses-list"></div>
 				</div>
 			</div>
 			<div id="account-passkey" class="card" hidden>

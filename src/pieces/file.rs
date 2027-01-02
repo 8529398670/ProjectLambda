@@ -17,10 +17,14 @@ use crate::yaml::{ self , Problem , Value };
 
 /// Every setting of a page or a lambda that this host does not have yet. Whoever
 /// wrote one counts on it, so it is a mistake and not a warning.
-const NOT_YET: [ &str; 4 ] = [ "browser" , "runs_on" , "computer" , "wait_for_computer" ];
+const NOT_YET: [ &str; 3 ] = [ "runs_on" , "computer" , "wait_for_computer" ];
 
 /// The most memory that WebAssembly can have, in bytes.
 const MOST_WASM: u64 = 4 * GB;
+
+/// What a page can ask the browser of a person for.
+const IN_BROWSER: [ &str; 6 ] =
+	[ "camera" , "microphone" , "location" , "follow_location" , "keep_awake" , "clipboard" ];
 
 /// The longest a call may take. Cloudflare waits only a little longer.
 pub( crate ) const LONGEST_CALL: Duration = Duration::from_secs( 100 );
@@ -108,6 +112,8 @@ pub( crate ) struct Declared {
 	pub guide: Option<( String , usize )> ,
 	/// Whether a page can run WebAssembly.
 	pub wasm: bool ,
+	/// What a page can ask the browser of a person for.
+	pub browser: BTreeSet<String> ,
 }
 
 /// What a lambda says about its sandboxes.
@@ -300,6 +306,15 @@ pub( super ) fn parse(
 	let rebuild = top.flag( "rebuild" , true );
 	let mut guide = None;
 	let wasm = top.flag( "wasm" , false );
+	let mut browser = BTreeSet::new();
+	for ( name , line ) in top.list( "browser" ).unwrap_or_default() {
+		if IN_BROWSER.contains( &name.as_str() ) {
+			browser.insert( name );
+		} else {
+			let message = format!( "browser can have {}, not {name:?}" , IN_BROWSER.join( ", " ) );
+			reader.add( Problem { line , message } );
+		}
+	}
 
 	let keep_logs = top.duration( "keep_logs" , 30 * DAY , DAY , 3650 * DAY );
 	let mut secrets = BTreeSet::new();
@@ -329,8 +344,10 @@ pub( super ) fn parse(
 			}
 		}
 		PieceKind::Lambda => {
-			if top.has( "guide" ) {
-				top.wrong( "guide" , "is only for pages" );
+			for key in [ "guide" , "browser" ] {
+				if top.has( key ) {
+					top.wrong( key , "is only for pages" );
+				}
 			}
 			if top.has( "wasm" ) {
 				top.wrong(
@@ -447,6 +464,7 @@ pub( super ) fn parse(
 				rebuild ,
 				guide ,
 				wasm ,
+				browser ,
 			} ,
 			show( warnings ) ,
 		))
@@ -642,7 +660,9 @@ mod tests {
 			( Lambda , "allowed_hosts: any\ncollections: {a: read}" , 2 , "collections cannot be" ) ,
 			( Lambda , "allowed_hosts: any\nundo: lambdas/a" , 2 , "undo cannot be there" ) ,
 			( Lambda , "allowed_hosts: [any]" , 1 , "is not the name of a site" ) ,
-			( Page , "browser: [camera]" , 1 , "browser is not supported yet" ) ,
+			( Page , "browser: [camera, usb]" , 1 , "browser can have camera" ) ,
+			( Lambda , "browser: [camera]" , 1 , "browser is only for pages" ) ,
+			( Page , "runs_on: computer" , 1 , "runs_on is not supported yet" ) ,
 			( Page , "wasm: maybe" , 1 , "wasm must be" ) ,
 			( Lambda , "wasm: true" , 1 , "wasm is only for pages" ) ,
 			( Page , "a: 1\na: 2" , 2 , "twice" ) ,

@@ -756,6 +756,7 @@ mod tests {
 			version: crate::encryption::Uuid::random() ,
 			has_dockerfile: false ,
 			is_wasm: false ,
+			browser: std::collections::BTreeSet::new() ,
 			texts: crate::json::Object::new() ,
 			guide: None ,
 			files: std::collections::BTreeMap::new() ,

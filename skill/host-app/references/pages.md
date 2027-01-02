@@ -282,6 +282,38 @@ const { instance } = await WebAssembly.instantiateStreaming( fetch( "./sums.wasm
 
 To run it [without a connection](#without-a-connection) too, put its bytes into a module, such as `export default "AGFzbQ..."` in Base64, and make it with `WebAssembly.instantiate( Uint8Array.from( atob( text ) , ( letter ) => letter.charCodeAt( 0 ) ) )`.
 
+## Camera, sound and place
+
+The shell does these in a panel of its own over the page, which names the app. List what you use under `browser` in `config.yaml`:
+
+| Function | Listed as | What it gives |
+| --- | --- | --- |
+| `host.camera.photo( { front , name } )` | `camera` | A `File`, upright and without the place it was taken at |
+| `host.camera.video( options )` | `camera`, and `microphone` for its sound | A `File`, 10 minutes at most |
+| `host.sound.record( options )` | `microphone` | The same, with sound alone |
+| `host.camera.code()` | `camera` | `{ text , kind }` of a QR or bar code, such as `qr_code` or `ean_13`. Not every browser can, and then it fails with `not_supported`, so let people type it too |
+| `host.place.once( { exact } )` | `location` | `{ latitude , longitude , accuracy , altitude , speed , direction , at }`, with null for what is not known |
+| `host.place.follow( work , { exact , ended } )` | `follow_location` | Calls `work` with each new place, or with `{ is_lost: true }`. It gives a function that ends it |
+| `host.awake.on()`, `host.awake.off()` | `keep_awake` | The screen stays on while the page is open |
+| `host.fullScreen.on()`, `host.fullScreen.off()` | | The page alone, without the bar |
+
+```js
+button.addEventListener( "click" , async () => {
+	const photo = await host.camera.photo();
+	if ( photo ) await host.files.put( "cards" , id , photo );
+});
+await host.sound.record( { collection: "cards" , doc: id , name: "Note.m4a" , longest: 120 } );
+```
+
+- **Only right after a press.** Otherwise it fails with `needs_press`. `keep_awake` needs none.
+- **The person is asked once for each app**, and a no fails with `refused`, now and later. My account takes an answer back. Keep a way that works without it.
+- **null** means that the person closed the panel.
+- **With `collection` and `doc`** a recording goes to the host while it is made, and the answer is that of `host.files.put`. Use it for anything longer than a minute.
+- **The file is what the browser makes**: usually MP4, and WebM in some. Read its `type`, and do not count on one.
+- **Following** shows in the bar, where a press ends it. It ends with the page, and no browser goes on with it in the background.
+- **No live picture or sound inside the page**: browsers give that to no page that is locked in. Use the panel.
+- **The host never gets a place** unless the page saves it.
+
 ## Notifications
 
 ```js

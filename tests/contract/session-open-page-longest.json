@@ -27,6 +27,7 @@
         "short_name": "home"
       },
       "base": "/test",
+      "browser": [],
       "restored": null,
       "page": "/reports",
       "pages": ["/", "/reports"],

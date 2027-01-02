@@ -28,6 +28,7 @@
         "short_name": "home"
       },
       "base": "/test",
+      "browser": ["camera", "follow_location", "keep_awake", "location", "microphone"],
       "restored": null,
       "page": "/",
       "pages": ["/", "/reports"],

@@ -23,6 +23,10 @@ const BY_SHELL: &[ &str ] = &[
 	include_str!( "../../../shell/js/shortcuts.js" ) ,
 	include_str!( "../../../shell/js/transport.js" ) ,
 	include_str!( "../../../shell/js/connection.js" ) ,
+	include_str!( "../../../shell/js/uses.js" ) ,
+	include_str!( "../../../shell/js/camera.js" ) ,
+	include_str!( "../../../shell/js/place.js" ) ,
+	include_str!( "../../../shell/js/awake.js" ) ,
 ];
 
 /// The skill's folder. It is not in the image of the tests that run in containers.

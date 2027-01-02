@@ -360,6 +360,7 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"files.restore" ,
 			"files.send" ,
 			"files.start" ,
+			"files.trim" ,
 			"docs.give" ,
 			"docs.move" ,
 			"docs.open_up" ,

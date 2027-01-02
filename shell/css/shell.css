@@ -508,6 +508,32 @@ body {
 	font-weight: 600;
 }
 
+/* The camera or the microphone over a page. The picture never pushes the buttons off the screen. */
+.shell-capture-picture {
+	display: block;
+	width: 100%;
+	max-height: min(60vh, 60dvh);
+	background: #000000;
+	border-radius: var(--host-radius);
+	object-fit: contain;
+}
+
+.shell-capture-picture.is-mirrored {
+	transform: scaleX(-1);
+}
+
+.shell-capture-clock {
+	margin: 0.75rem 0 0;
+	font-size: 1.25rem;
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+}
+
+.shell-capture.is-recording .shell-capture-clock {
+	color: var(--bs-danger-text-emphasis);
+	font-weight: 600;
+}
+
 /* Emergency codes, to copy from by hand. */
 .shell-codes {
 	display: grid;

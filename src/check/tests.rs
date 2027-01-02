@@ -146,9 +146,9 @@ fn every_kind_of_mistake() {
 			"colections is not a setting" ,
 		) ,
 		(
-			( "+pages/board/config.yaml" , "browser: [camera]\n" ) ,
+			( "+pages/board/config.yaml" , "browser: [usb]\n" ) ,
 			"pages/board/config.yaml:6: error: " ,
-			"not supported yet" ,
+			"browser can have" ,
 		) ,
 		(
 			( "+lambdas/sort/config.yaml" , "timeout: soon\n" ) ,

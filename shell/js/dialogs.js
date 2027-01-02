@@ -6,11 +6,15 @@
 const Press = {
 	// How often it looks, in milliseconds.
 	EVERY: 100,
+	// How long a browser says that there was a press, in milliseconds, and a little more.
+	LASTS: 5100,
 
 	isActive: false,
 	// When the shell last saw a press of its own, and when it last looked.
 	ownAt: -Infinity,
 	lookedAt: 0,
+	// When it last saw one of the page.
+	pageAt: -Infinity,
 	// Whether a press of the page is not used yet, and how many there were.
 	isFree: false,
 	count: 0,
@@ -26,6 +30,7 @@ const Press = {
 		const isActive = navigator.userActivation?.isActive ?? false;
 		if ( isActive && !this.isActive && this.ownAt < this.lookedAt ) {
 			this.isFree = true;
+			this.pageAt = performance.now();
 			this.count++;
 		}
 		if ( !isActive ) this.isFree = false;
@@ -39,6 +44,22 @@ const Press = {
 		const isFree = this.isFree;
 		this.isFree = false;
 		return isFree;
+	},
+
+	// wait is the same, but it also finds a press that came soon after another one. The browser tells
+	// them apart only by how long it says that there was one, so this can take as long as that.
+	async wait() {
+		if ( this.use() ) return true;
+		const until = performance.now() + 2 * this.LASTS;
+		while ( this.isActive && performance.now() < until ) {
+			if ( performance.now() > Math.max( this.ownAt , this.pageAt ) + this.LASTS ) {
+				this.pageAt = performance.now();
+				return true;
+			}
+			await new Promise( ( resolve ) => { setTimeout( resolve , this.EVERY ); } );
+			if ( this.use() ) return true;
+		}
+		return false;
 	},
 };
 

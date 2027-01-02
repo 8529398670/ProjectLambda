@@ -1,6 +1,6 @@
 //! Lambdas that were given the keys of some end-to-end docs.
 
-use std::collections::BTreeMap;
+use std::collections::{ BTreeMap , BTreeSet };
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -87,6 +87,7 @@ impl Docs3 {
 			version: LAMBDA ,
 			has_dockerfile: false ,
 			is_wasm: false ,
+			browser: BTreeSet::new() ,
 			texts: Object::new() ,
 			guide: None ,
 			files: BTreeMap::new() ,

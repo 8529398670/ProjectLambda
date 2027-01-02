@@ -152,10 +152,11 @@ impl Attached {
 		const PAGE: &[ Kind ] = &[ Kind::Page ];
 		const ALL: &[ Kind ] = &[ Kind::Page , Kind::Lambda , Kind::Visitor ];
 		type Run = fn( &Arc<Attached> , &mut Call , &Input ) -> Result<Json>;
-		let verbs: [ ( _ , _ , _ , Run ); 13 ] = [
+		let verbs: [ ( _ , _ , _ , Run ); 14 ] = [
 			( "files.start" , BOTH , true , Self::start ) ,
 			( "files.send" , PAGE , true , Self::send ) ,
 			( "files.arrived" , PAGE , false , Self::arrived ) ,
+			( "files.trim" , PAGE , true , Self::trim ) ,
 			( "files.finish" , PAGE , true , Self::finish ) ,
 			( "files.cancel" , PAGE , true , Self::cancel ) ,
 			( "files.read" , ALL , false , Self::read ) ,
@@ -538,6 +539,40 @@ impl Attached {
 			let ( _ , record ) = Self::find( tx , &from , id , Access::Read , false )?;
 			Ok( progress( id , &record ) )
 		})
+	}
+
+	/// Gives a file its real size, if it was begun before anybody knew that, as a recording is. It
+	/// was begun with the most that it can have.
+	fn trim( self: &Arc<Self> , call: &mut Call , input: &Input ) -> Result<Json> {
+		let ( from , id ) = ( self.from( call )? , read_id( input , "file" )? );
+		let size = input.optional_number( "size" )?.ok_or_else( || missing( "size" ) )?;
+		let info = read_info( input )?;
+		let work = |tx: &WriteTx| {
+			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
+			let before = record.size;
+			let arrived = record.arrived.clone();
+			let lengths: Vec<_> =
+				arrived.iter().map( |number| record.length_of( *number ) ).collect();
+			record.size = size;
+			let fits = |( number , length ): ( &u64 , &u64 )| {
+				*number < record.pieces() && record.length_of( *number ) == *length
+			};
+			if record.is_from_lambda || size > before || !arrived.iter().zip( &lengths ).all( fits )
+			{
+				return Err(
+					Failure::bad_input( "size" , "The file cannot have this size." ).into()
+				);
+			}
+			let files = Self::keys_to_show( tx , &from , &holder )?;
+			if let Some( files ) = files {
+				check_info( &key_of( &files , id , &record )? , id , &info , Some( size ) )?;
+			}
+			record.info = URL_SAFE_NO_PAD.encode( &info );
+			record.touched_at = Timestamp::now();
+			save( tx , id , &record )?;
+			Ok( record )
+		};
+		self.change( call , &from , work , |record| progress( id , record ) ).map( |( _ , json )| json )
 	}
 
 	/// Makes a file count, once every piece is there.

@@ -131,7 +131,7 @@ const Waiting = {
 	// refuse gives an envelope for what needs the host, while it is away. While it is updated, the
 	// library tries again by itself.
 	refuse( verb ) {
-		const isHere = verb.startsWith( "docs." ) || verb.startsWith( "page." ) || [ "files.put" , "files.get" , "files.list" , "lambdas.follow" , "lambdas.start" ].includes( verb );
+		const isHere = verb.startsWith( "docs." ) || verb.startsWith( "page." ) || Uses.has( verb ) || [ "files.put" , "files.get" , "files.list" , "lambdas.follow" , "lambdas.start" ].includes( verb );
 		if ( !Away.isAway || Away.isUpdating || isHere ) return null;
 		const { status , code , message , source } = this.offline();
 		return Transport.failed( status , code , message , { source } );
