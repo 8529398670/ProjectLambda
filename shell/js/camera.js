@@ -61,7 +61,7 @@ const Capture = {
 				if ( isClosed ) return;
 				failed = error instanceof HostError ? error : this.failureOf( error );
 				// The browser asks nobody a second time, so the person has to know where that is changed.
-				say( Text.get( { refused: "capture.refused" , no_device: "capture.no_device" , not_supported: "capture.not_supported" }[ failed.code ] ?? "capture.in_use" ) , true );
+				say( Text.get( { refused: "capture.refused" , no_device: "capture.no_device" , not_supported: "capture.not_supported" , no_reader: "capture.no_reader" }[ failed.code ] ?? "capture.in_use" ) , true );
 			}
 		};
 		open();

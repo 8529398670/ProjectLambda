@@ -48,6 +48,9 @@ const ITS_PARTS: &[ ( &str , &str ) ] = &[
 const WORKER: &str = "shell/worker.js";
 const WORKER_LINES: [ &str; 2 ] = [ "const VERSION = \"\";\n" , "const PAGES = [];\n" ];
 
+/// How the addresses of the reader for codes begin. The shell loads it only when it needs it.
+const CODE_READER: &str = "/_host/shell/vendor/zxing_reader.";
+
 /// Says which version of the shell an answer is from.
 const VERSION: HeaderName = HeaderName::from_static( "lambda-version" );
 
@@ -294,9 +297,11 @@ fn library_of( others: &HashMap<String , File> ) -> Json {
 	Json::Object( all.collect() )
 }
 
-/// All files at once, so that a browser that keeps them never has some of another version.
+/// All files at once, so that a browser that keeps them never has some of another version. The
+/// reader for codes is not among them, because it is large and most browsers have their own.
 fn kept_of( others: &HashMap<String , File> , version: &str ) -> Json {
-	let files = others.iter().map( |( address , file )| {
+	let kept = others.iter().filter( |( address , _ )| !address.starts_with( CODE_READER ) );
+	let files = kept.map( |( address , file )| {
 		let body = Json::Text( STANDARD.encode( &file.body ) );
 		( address.clone() , Json::List( vec![ file.kind.into() , body ] ) )
 	});

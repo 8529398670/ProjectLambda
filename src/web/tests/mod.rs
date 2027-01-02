@@ -159,6 +159,7 @@ fn files() -> Files {
 		( "shell/worker.js" , b"const VERSION = \"\";\nconst PAGES = [];\n" ) ,
 		( "shell/js/a.js" , "let a = 1;".repeat( 200 ).as_bytes() ) ,
 		( "shell/icon.png" , b"\x89PNG" ) ,
+		( "shell/vendor/zxing_reader.wasm" , b"\0asm" ) ,
 		( "lib/host.css" , b"@import url(\"vendor/b.css\");\na{}\n" ) ,
 		( "lib/vendor/b.css" , b"b{src:url(\"fonts/b.woff2?1f\")}" ) ,
 		( "config/language.yaml" , b"board:\n  add: Add\n" ) ,

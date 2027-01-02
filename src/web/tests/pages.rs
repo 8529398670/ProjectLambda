@@ -388,6 +388,11 @@ fn files_of_one_version() {
 	let kept: serde_json::Value = serde_json::from_str( kept.text() ).unwrap();
 	assert_eq!( kept[ "version" ] , *version );
 	assert_eq!( kept[ "files" ][ path ][ 0 ] , right.header( "Content-Type" ) );
+	// The reader for codes comes only when it is asked for.
+	let reader = "/_host/shell/vendor/zxing_reader.wasm";
+	let found = get( &host , &format!( "{reader}?v={version}" ) , &[] );
+	assert_eq!( found.header( "Content-Type" ) , "application/wasm" );
+	assert!( kept[ "files" ][ reader ].is_null() );
 	// Nobody gets the empty page around a kept one from the host.
 	assert_eq!( get( &host , "/_host/saved/" , &[] ).status , 404 );
 }

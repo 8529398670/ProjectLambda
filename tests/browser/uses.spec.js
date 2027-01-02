@@ -220,12 +220,20 @@ test( "a code is read" , async ( { owner } ) => {
 	await answer( owner , "Allow" );
 	expect( await outcome( frame ) ).toEqual( { text: "https://example.com/a?b=1" , kind: "qr_code" } );
 	await expect( panel( owner ) ).toBeHidden();
-	// A browser with no reader says so.
-	await owner.evaluate( () => { delete window.BarcodeDetector; } );
+	// A browser with no reader of its own gets ours, and says so if that does not come.
+	await owner.evaluate( () => {
+		delete window.BarcodeDetector;
+		const { fetch } = window;
+		window.fetch = ( address , ...more ) => String( address ).includes( "zxing_reader" ) ? Promise.reject( new TypeError( "gone" ) ) : fetch( address , ...more );
+		window.mendReader = () => { window.fetch = fetch; };
+	});
 	await pressed( owner , frame , () => host.camera.code() );
 	await panel( owner ).locator( ".text-danger" ).first().waitFor();
 	await within( owner , "Close" ).click();
-	expect( await outcome( frame ) ).toBe( "not_supported" );
+	expect( await outcome( frame ) ).toBe( "no_reader" );
+	await owner.evaluate( () => window.mendReader() );
+	await pressed( owner , frame , () => host.camera.code() );
+	expect( await outcome( frame ) ).toEqual( { text: "https://example.com/a?b=1" , kind: "qr_code" } );
 });
 
 for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {

@@ -291,7 +291,7 @@ The shell does these in a panel of its own over the page, which names the app. L
 | `host.camera.photo( { front , name } )` | `camera` | A `File`, upright and without the place it was taken at |
 | `host.camera.video( options )` | `camera`, and `microphone` for its sound | A `File`, 10 minutes at most |
 | `host.sound.record( options )` | `microphone` | The same, with sound alone |
-| `host.camera.code()` | `camera` | `{ text , kind }` of a QR or bar code, such as `qr_code` or `ean_13`. Not every browser can, and then it fails with `not_supported`, so let people type it too |
+| `host.camera.code()` | `camera` | `{ text , kind }` of a QR or bar code, such as `qr_code` or `ean_13`. It fails with `no_reader` if the browser has no reader of its own and could not load the one of the host, so let people type it too |
 | `host.place.once( { exact } )` | `location` | `{ latitude , longitude , accuracy , altitude , speed , direction , at }`, with null for what is not known |
 | `host.place.follow( work , { exact , ended } )` | `follow_location` | Calls `work` with each new place, or with `{ is_lost: true }`. It gives a function that ends it |
 | `host.awake.on()`, `host.awake.off()` | `keep_awake` | The screen stays on while the page is open |

@@ -66,7 +66,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 
 **A script or a program on another machine** that uses the docs or calls a lambda needs an API key and the library or command in [scripts.md](references/scripts.md).
 
-**Not there yet**: the camera and the place of a phone in a page, and `localStorage`. Tell the user when an app would need one, and build what works without it.
+**Not there yet**: a live picture of the camera inside a page, and `localStorage`. A photo, a video, a code and the place come from the panel of the shell, with [`host.camera` and `host.place`](references/pages.md). Tell the user when an app would need one, and build what works without it.
 
 ## Rules that `host check` cannot find
 

@@ -1286,6 +1286,7 @@ capture:
   no_device: There is no camera or microphone here.
   in_use: It cannot be used right now. Another program may have it.
   not_supported: This browser cannot do this. Another one may.
+  no_reader: The reader for codes could not be loaded. Check the connection and try again.
   take: Take the picture
   taken: The picture you took
   use: Use it

@@ -231,5 +231,6 @@ They are taken as they are, and `scripts/format.py` leaves them alone.
 | --- | --- | --- |
 | `shell/vendor/sodium.js` | [libsodium.js](https://github.com/jedisct1/libsodium.js) 0.8.4, `dist/browsers-sumo/sodium.js`. SHA-256 `5d6f10ef3e530b45536ee0aa40fa54a46220cc78984df6992a9d48e9a741e8f7` | ISC, in `sodium.LICENSE.txt` beside it |
 | `shell/vendor/qrcode.js` | [QR Code Generator](http://www.d-project.com/) | MIT |
+| `shell/vendor/zxing_reader.js` and `.wasm` | [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9, `dist/iife/reader/index.js` and `dist/reader/zxing_reader.wasm`. SHA-256 of the `.wasm` `98354cd653ca45dd875673c34ab4b0e995672f3eda758d6ab79a1ed8b77811f1` | MIT, in `zxing_reader.LICENSE.txt` beside it. It has [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) in it, which is Apache 2.0 |
 | `lib/vendor/bootstrap.min.css` | [Bootstrap](https://getbootstrap.com/) 5.3.8 | MIT |
 | `lib/vendor/bootstrap-icons.min.css` and its font | [Bootstrap Icons](https://icons.getbootstrap.com/) 1.13.1 | MIT |
