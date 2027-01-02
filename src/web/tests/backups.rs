@@ -579,7 +579,8 @@ fn two_years_of_nights() {
 	for night in &nights {
 		place.check( night , &lists[ night ] , &saved.opener() );
 	}
-	assert!( nights.len() >= 7 + 2 + 11 );
+	// In the first days of a month the last seven are in two months already.
+	assert!( nights.len() >= 7 + 2 + 10 , "{}" , nights.len() );
 }
 
 #[ test ]

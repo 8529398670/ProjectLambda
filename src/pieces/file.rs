@@ -41,6 +41,20 @@ const USUAL_JOB: Duration = Duration::from_secs( 15 * 60 );
 /// What a lambda cannot have that reaches every site.
 const NOT_WITH_ANY: [ &str; 5 ] = [ "collections" , "secrets" , "accounts" , "lambdas" , "undo" ];
 
+/// What one that always runs cannot have, because nobody calls it.
+const ONLY_CALLED: [ &str; 10 ] = [
+	"retries" ,
+	"ready" ,
+	"timeout" ,
+	"health" ,
+	"jobs_only" ,
+	"undo" ,
+	"max_run" ,
+	"keep_results" ,
+	"input" ,
+	"output" ,
+];
+
 /// What only a lambda can have. The defaults of a repo can have it for its lambdas.
 const FOR_LAMBDAS: [ &str; 18 ] = [
 	"accounts" ,
@@ -121,6 +135,8 @@ pub( crate ) struct Declared {
 pub struct Needs {
 	/// Whether a sandbox takes one call after the other.
 	pub is_warm: bool ,
+	/// Whether it never ends and takes no calls.
+	pub is_always: bool ,
 	/// In bytes, if it is not the usual amount.
 	pub memory: Option<u64> ,
 	/// Whole processors, if it is not the usual number.
@@ -143,7 +159,14 @@ pub enum Ready {
 
 impl Default for Needs {
 	fn default() -> Self {
-		Self { is_warm: false , memory: None , cpu: None , scratch: 0 , ready: Ready::Auto }
+		Self {
+			is_warm: false ,
+			is_always: false ,
+			memory: None ,
+			cpu: None ,
+			scratch: 0 ,
+			ready: Ready::Auto ,
+		}
 	}
 }
 
@@ -373,8 +396,16 @@ pub( super ) fn parse(
 			match run.as_str() {
 				"fresh" => {}
 				"warm" => needs.is_warm = true ,
-				"always" => top.wrong( "run" , "always is not supported yet" ) ,
-				_ => top.wrong( "run" , &format!( "must be fresh or warm, not {run:?}" ) ) ,
+				"always" => {
+					needs.is_always = true;
+					for name in ONLY_CALLED.iter().filter( |name| top.has( name ) ) {
+						top.wrong(
+							name ,
+							"is about calls, and one with run: always takes none" ,
+						);
+					}
+				}
+				_ => top.wrong( "run" , &format!( "must be fresh, warm or always, not {run:?}" ) ) ,
 			}
 			if top.has( "memory" ) {
 				let ( least , most ) =
@@ -565,7 +596,6 @@ mod tests {
 			( "scratch: 1GB" , "scratch cannot be there" ) ,
 			( "cpu: 2" , "cpu can only be 1" ) ,
 			( "memory: 5GB" , "memory must be from" ) ,
-			( "run: always" , "always is not supported yet" ) ,
 		] {
 			let said = read( text , "" ).unwrap_err().0[ 0 ].to_string();
 			assert!( said.contains( says ) , "{text}: {said}" );
@@ -594,6 +624,7 @@ mod tests {
 		let ( lambda , warnings ) = parse( text , "" , PieceKind::Lambda , "test" ).unwrap();
 		let want = Needs {
 			is_warm: true ,
+			is_always: false ,
 			memory: Some( GB ) ,
 			cpu: Some( 2 ) ,
 			scratch: 50 * MB ,
@@ -672,8 +703,8 @@ mod tests {
 			( Lambda , "secrets:\n  - a\n  - A key" , 3 , "not \"A key\"" ) ,
 			( Lambda , "lambdas: [pages/add]" , 1 , "must hold names" ) ,
 			( Lambda , "retries: 11" , 1 , "retries must be" ) ,
-			( Lambda , "run: always" , 1 , "run always is not supported yet" ) ,
-			( Lambda , "run: often" , 1 , "must be fresh or warm" ) ,
+			( Lambda , "run: always\ntimeout: 5s" , 2 , "timeout is about calls" ) ,
+			( Lambda , "run: often" , 1 , "must be fresh, warm or always" ) ,
 			( Lambda , "memory: 100MB" , 1 , "memory must be from" ) ,
 			( Lambda , "cpu: 0" , 1 , "from 1 to 32" ) ,
 			( Lambda , "cpu: 1.5" , 1 , "cpu must be" ) ,

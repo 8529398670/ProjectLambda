@@ -10,7 +10,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::{ SignedDuration , Timestamp };
 
 use crate::encryption::{ ApiSecret , KEY_SIZE , SecretHash , Uuid , random };
-use crate::wire::Reach;
+use crate::wire::{ Reach , Run };
 
 /// The scope of a link or a session. A key has the UUID of its instance there.
 pub const HOST_SCOPE: &str = "host";
@@ -218,7 +218,20 @@ impl CallKeys {
 		let good = credential.matches( &key.hash )
 			&& credential.scope == key.reach.instance.to_string()
 			&& from.is_none_or( |from| from == key.sandbox );
+		// That of an always-on lambda ends by its time, unless it is renewed.
+		let run = key.reach.run.as_ref().filter( |run| run.always.is_some() );
+		let good = good && run.is_none_or( |run| Timestamp::now() < run.ends );
 		good.then( || Arc::clone( &key.reach ) )
+	}
+
+	/// Lets the key of an always-on lambda work until then, if it is still there.
+	pub fn renew( &self , id: Uuid , ends: Timestamp ) {
+		if let Some( key ) = self.lock().get_mut( &id )
+			&& let Some( run ) = &key.reach.run
+		{
+			let run = Run { ends , ..run.clone() };
+			key.reach = Arc::new( Reach { run: Some( run ) , ..Reach::clone( &key.reach ) } );
+		}
 	}
 
 	/// Ends the calls that are meant. What they are saving is saved first.
@@ -238,6 +251,11 @@ impl CallKeys {
 }
 
 impl CallKey {
+	#[ must_use ]
+	pub fn id( &self ) -> Uuid {
+		self.credential.id
+	}
+
 	/// The key itself, for the lambda.
 	#[ must_use ]
 	pub fn reveal( &self ) -> String {

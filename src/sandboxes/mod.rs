@@ -5,6 +5,7 @@
 mod builds;
 mod chain;
 mod habit;
+mod held;
 mod keeper;
 #[ cfg( test ) ]
 mod tests;
@@ -13,6 +14,7 @@ mod times;
 use std::collections::{ BTreeMap , HashMap };
 use std::mem::take;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{ Receiver , RecvTimeoutError , SendError , SyncSender , sync_channel };
 use std::sync::{ Arc , Mutex , MutexGuard , PoisonError , Weak };
 use std::thread;
@@ -26,6 +28,7 @@ pub use self::builds::BuildRoom;
 pub use self::chain::Step;
 use self::chain::{ Pause , Running };
 use self::habit::{ Habit , Past };
+pub( crate ) use self::held::{ FOR_EVER , Lasting };
 use self::keeper::Day;
 use crate::config::{ PeopleLimits , RunnerKind , Sandboxes as Settings };
 use crate::encryption::Uuid;
@@ -164,6 +167,8 @@ pub struct Sandboxes {
 	people: Arc<People> ,
 	exits: Arc<Exits> ,
 	state: Mutex<State> ,
+	/// What always-on lambdas have of the memory that calls share, in bytes.
+	held: AtomicU64 ,
 	/// Tells the keeper to look again.
 	wake: SyncSender<()> ,
 	own: Weak<Self> ,
@@ -268,6 +273,8 @@ struct Room {
 	bytes: u64 ,
 	/// The call that it is for, if it is in the reserve.
 	reserved_by: Option<u64> ,
+	/// Whether it is in what is held for always-on lambdas.
+	is_held: bool ,
 	home: Weak<Sandboxes> ,
 }
 
@@ -314,6 +321,7 @@ impl Sandboxes {
 			people ,
 			exits: Arc::default() ,
 			state: Mutex::default() ,
+			held: AtomicU64::new( 0 ) ,
 			wake ,
 			own: own.clone() ,
 		});
@@ -521,6 +529,11 @@ impl Sandboxes {
 
 	/// Starts a new one in this room.
 	fn start( &self , what: &What , room: Room ) -> Result<Alive> {
+		self.start_for( what , room , LIVES )
+	}
+
+	/// The same with the longest that it can be there.
+	fn start_for( &self , what: &What , room: Room , longest: Duration ) -> Result<Alive> {
 		let ( id , born ) = ( Uuid::random() , Instant::now() );
 		// Its lambda runs before there is a call, and can load something then.
 		let exit = self.exits.add( id , Arc::clone( &what.whose ) );
@@ -534,7 +547,7 @@ impl Sandboxes {
 			memory: what.memory ,
 			cpu: what.cpu ,
 			scratch: what.scratch ,
-			longest: LIVES ,
+			longest ,
 			is_warm: what.is_warm ,
 		})?;
 		if let Some( known ) = self.lock().known.get_mut( &what.id ) {
@@ -585,9 +598,10 @@ impl Sandboxes {
 		}
 	}
 
-	/// What all sandboxes together may use without the reserve.
+	/// What all sandboxes of calls together may use without the reserve.
 	pub( crate ) fn usual_memory( &self ) -> u64 {
-		self.settings.memory.saturating_sub( self.settings.nested_memory )
+		let all = self.settings.memory.saturating_sub( self.settings.nested_memory );
+		all.saturating_sub( self.held() )
 	}
 
 	/// Finds memory for one more. If there is not enough, some have to end: first used ones,
@@ -627,7 +641,7 @@ impl Sandboxes {
 			old.extend( state.ready.extract_if( .. , |alive| ending.contains( &alive.id ) ) );
 		}
 		state.memory += bytes;
-		let room = Room { bytes , reserved_by: None , home: self.own.clone() };
+		let room = Room { bytes , reserved_by: None , is_held: false , home: self.own.clone() };
 		Some( Given::Room { room , old } )
 	}
 
@@ -644,7 +658,11 @@ impl Sandboxes {
 	pub( crate ) fn memory( &self ) -> ( u64 , u64 , usize ) {
 		let state = self.lock();
 		let reserve: u64 = state.reserve.iter().map( |( _ , bytes )| bytes ).sum();
-		( state.memory + reserve , self.settings.memory , state.used.len() + state.ready.len() )
+		(
+			state.memory + reserve + self.held() ,
+			self.settings.memory ,
+			state.used.len() + state.ready.len() ,
+		)
 	}
 
 	/// Learns how many calls of each lambda are about to come, so that one is ready for them.
@@ -785,7 +803,8 @@ impl Drop for Alive {
 
 impl Drop for Room {
 	fn drop( &mut self ) {
-		let Some( home ) = self.home.upgrade() else { return };
+		// What is held stays so until it is said otherwise.
+		let Some( home ) = self.home.upgrade().filter( |_| !self.is_held ) else { return };
 		let mut state = home.lock();
 		match self.reserved_by {
 			Some( own ) => state.reserve.retain( |( other , _ )| *other != own ) ,
@@ -838,12 +857,7 @@ impl Taken {
 		let Self { mut alive , was_used , ask , what , at , wait , start , turn , pause: _pause , .. } =
 			self;
 		let Some( sandbox ) = alive.sandbox.as_mut() else {
-			return Outcome {
-				end: End::Gone ,
-				stdout: Vec::new() ,
-				took: Duration::ZERO ,
-				memory: None ,
-			};
+			return Outcome::gone();
 		};
 		let outcome = sandbox.call( input , limits , stderr );
 		let home = Arc::clone( &turn.home );

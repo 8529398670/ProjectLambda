@@ -436,6 +436,11 @@ impl People {
 		self.call_keys.add( sandbox , reach )
 	}
 
+	/// Lets the key of an always-on lambda work until then.
+	pub( crate ) fn renew_call_key( &self , id: Uuid , ends: Timestamp ) {
+		self.call_keys.renew( id , ends );
+	}
+
 	/// The part of an address that opens the files of one version of a page in one session.
 	#[ must_use ]
 	pub fn page_file_secret( &self , session: Uuid , page: Uuid , version: Uuid ) -> String {

@@ -1,0 +1,2 @@
+collections: {a: write}
+lambdas: [lambdas/stay]

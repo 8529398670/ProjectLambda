@@ -24,7 +24,7 @@ use url::Url;
 
 use crate::answers::{ Answers , Ended , Held , Signals };
 use crate::input::Call;
-use crate::net::{ NOT_ALLOWED , Net , refusal };
+use crate::net::{ NOT_ALLOWED , Net , is_events , refusal };
 
 /// How many requests are on their way at the same time, and how many more can be because the
 /// lambda waits for one of them. The runner lets 64 through each of the two doors.
@@ -127,7 +127,7 @@ impl Requests {
 			self.answers.add( id , Bytes::from_static( b"{\"status\":200,\"result\":{}}" ) );
 			return Ok( () );
 		}
-		let _room = self.enter( signals ).await;
+		let room = self.enter( signals ).await;
 		if verb == "fetch" {
 			return self.fetch( id , signals , read( input() )? , beside ).await;
 		}
@@ -146,6 +146,12 @@ impl Requests {
 		if is_long && response.status().is_success() {
 			let about = about_file( &response );
 			self.answers.add( id , about );
+			return self.pass_on( id , signals , response ).await.map_err( lost );
+		}
+		if is_events( &response ) {
+			// It can stay for days, so it takes the place of none that ends.
+			drop( room );
+			self.answers.add( id , Bytes::from_static( b"{\"status\":200,\"result\":{}}" ) );
 			return self.pass_on( id , signals , response ).await.map_err( lost );
 		}
 		let whole =
@@ -366,7 +372,10 @@ fn post( call: &Call , mut line: BTreeMap<String , Box<RawValue>> ) -> Result<Re
 	for ( name , value ) in
 		[ ( "key" , &call.key ) , ( "request_id" , &call.request_id ) , ( "action_id" , &call.action_id ) ]
 	{
-		line.insert( name.to_owned() , serde_json::value::to_raw_value( value )? );
+		// One that stays has no action, and each thing it does is one of its own.
+		if !value.is_empty() {
+			line.insert( name.to_owned() , serde_json::value::to_raw_value( value )? );
+		}
 	}
 	let body = Full::from( serde_json::to_vec( &line )? );
 	Ok( Request::post( "/_host/api" ).header( CONTENT_TYPE , "application/json" ).body( body )? )

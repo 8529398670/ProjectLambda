@@ -2,6 +2,7 @@
 //! a doc open. Nothing here is saved. After a break the browser says how far it had come, and gets
 //! what it missed from the docs themselves.
 
+mod lambda;
 mod tab;
 
 pub use self::tab::Listener;
@@ -95,6 +96,7 @@ impl Live {
 			let verb = Verb { name , callers , changes: false , before_setup: false };
 			registry.add( verb , move |call , input| run( &live , call , input ) );
 		}
+		self.register_for_lambdas( registry );
 	}
 
 	/// Begins the stream of a page. It says what changes in every collection that the page can
@@ -223,6 +225,15 @@ impl Live {
 		let named = Json::object( named ).to_string();
 		for other in self.others( reach.instance , &place ) {
 			if other.id != tab.id {
+				if other.lambda.is_some() {
+					// Nothing that is sealed gets here, so it is what the page sent.
+					if let Some( event ) =
+						lambda::heard( &other , place.id() , reach.account , message )
+					{
+						other.tell( place.id() , event );
+					}
+					continue;
+				}
 				// Whoever has only a link is not told who anybody is.
 				let event = if other.reach.visit.is_some() { &event } else { &named };
 				other.tell( place.id() , event.clone() );
@@ -271,7 +282,10 @@ impl Live {
 	/// Lets the open pages of a person know how many notifications they have not read.
 	pub( crate ) fn tell_unread( &self , accounts: &BTreeSet<Uuid> , unread: u64 ) {
 		for tab in self.tabs().values() {
-			if tab.reach.visit.is_none() && accounts.contains( &tab.reach.account ) {
+			if tab.reach.visit.is_none()
+				&& tab.lambda.is_none()
+				&& accounts.contains( &tab.reach.account )
+			{
 				tab.tell_unread( unread );
 			}
 		}
@@ -279,7 +293,8 @@ impl Live {
 
 	/// Lets every open page know that there are other announcements. A link gets none.
 	pub( crate ) fn tell_notes( &self ) {
-		for tab in self.tabs().values().filter( |tab| tab.reach.visit.is_none() ) {
+		let of_pages = |tab: &&Arc<Tab>| tab.reach.visit.is_none() && tab.lambda.is_none();
+		for tab in self.tabs().values().filter( of_pages ) {
 			tab.tell_notes();
 		}
 	}

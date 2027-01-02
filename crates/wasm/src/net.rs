@@ -11,7 +11,7 @@ use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::client::conn::http1::{ SendRequest , handshake };
 use hyper::ext::ReasonPhrase;
-use hyper::header::{ HOST , HeaderValue };
+use hyper::header::{ CONTENT_TYPE , HOST , HeaderValue };
 use hyper::{ Request , Response , Uri };
 use hyper_util::rt::TokioIo;
 use tokio::io::{ AsyncRead , AsyncWrite };
@@ -77,7 +77,7 @@ impl Net {
 			// The host can close it at this very moment. Then the request was not sent.
 			match sender.try_send_request( request ).await {
 				Ok( response ) => {
-					self.keep( sender );
+					self.keep( sender , &response );
 					return Ok( response );
 				}
 				Err( mut error ) => match error.take_message() {
@@ -96,7 +96,7 @@ impl Net {
 		};
 		let mut sender = open( stream ).await?;
 		let response = sender.send_request( request ).await?;
-		self.keep( sender );
+		self.keep( sender , &response );
 		Ok( response )
 	}
 
@@ -105,8 +105,12 @@ impl Net {
 		self.idle.lock().unwrap_or_else( PoisonError::into_inner )
 	}
 
-	/// Keeps a connection for the next request, which waits until this answer is read.
-	fn keep( &self , sender: SendRequest<Body> ) {
+	/// Keeps a connection for the next request, which waits until this answer is read. Events have no
+	/// end, so nothing else can come on their connection.
+	fn keep( &self , sender: SendRequest<Body> , response: &Response<Incoming> ) {
+		if is_events( response ) {
+			return;
+		}
 		let mut idle = self.idle();
 		if idle.len() < MOST_IDLE {
 			// The one that is used next is the one that was free for longest.
@@ -169,4 +173,11 @@ async fn tunnel( door: Box<dyn Stream> , place: &str ) -> Result<Box<dyn Stream>
 pub fn refusal( response: &Response<Incoming> ) -> Option<String> {
 	let reason = response.extensions().get::<ReasonPhrase>()?;
 	Some( String::from_utf8_lossy( reason.as_bytes() ).into_owned() )
+}
+
+/// Whether an answer goes on with events, for as long as the lambda reads them.
+pub fn is_events( response: &Response<Incoming> ) -> bool {
+	let text = response.headers().get( CONTENT_TYPE ).and_then( |value| value.to_str().ok() );
+	response.status().is_success()
+		&& text.is_some_and( |text| text.starts_with( "text/event-stream" ) )
 }

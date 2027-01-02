@@ -124,6 +124,25 @@
 		}
 	}
 
+	// These give events for as long as somebody reads them, and only a lambda that stays gets them.
+	const GO_ON = new Set( [ "docs.watch" , "channels.listen" ] );
+
+	/** The events of an answer that goes on. One begins with `data: ` and ends with its line. */
+	async function* events( request ) {
+		let left = [];
+		for ( let part ; ( part = await request.next() ) ; ) {
+			for ( let end ; ( end = part.indexOf( 10 ) ) >= 0 ; part = part.subarray( end + 1 ) ) {
+				const line = native.decode( join( [ ...left , part.subarray( 0 , end ) ] ) );
+				left = [];
+				if ( !line.startsWith( "data: " ) ) continue;
+				const event = JSON.parse( line.slice( 6 ) );
+				if ( event.kind !== "still" ) yield event;
+			}
+			if ( part.length ) left.push( part );
+		}
+		readEnvelope( null );
+	}
+
 	const host = {
 		/** Uses a verb and gives its result. `beside` are the bytes for `files.write`. */
 		async call( verb , input = {} , beside = undefined ) {
@@ -140,11 +159,18 @@
 			}
 		},
 
-		/** Gives each part of an answer: the bytes of a file for `files.read`, and else the result. */
+		/**
+		 * Gives each part of an answer: the bytes of a file for `files.read`, each event for the verbs
+		 * that go on, and else the result.
+		 */
 		async *stream( verb , input = {} ) {
 			const request = send( verb , input );
 			try {
 				const result = readEnvelope( await request.next() );
+				if ( GO_ON.has( verb ) ) {
+					yield* events( request );
+					return;
+				}
 				if ( verb !== "files.read" ) {
 					yield result;
 					return;
@@ -276,8 +302,13 @@
 	};
 
 	const run = async ( line ) => {
-		const { input , context } = JSON.parse( line );
+		const { input , note , context } = JSON.parse( line );
 		const main = mainOf( await import( "main.js" ) );
+		if ( note !== undefined ) {
+			// One that stays has nobody to answer. Each error ends it, and the host starts it again.
+			await main( note , context );
+			return null;
+		}
 		try {
 			return { result: ( await main( input , context ) ) ?? null };
 		} catch ( error ) {
@@ -291,7 +322,7 @@
 	return {
 		call( line ) {
 			run( line ).then(
-				( answer ) => native.finish( true , JSON.stringify( answer ) ),
+				( answer ) => native.finish( true , answer ? JSON.stringify( answer ) : "" ),
 				( error ) => native.finish( false , show( error ) ),
 			).finally( () => {
 				// What was started and not waited for ends with the call.

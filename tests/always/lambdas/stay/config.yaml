@@ -1,0 +1,3 @@
+description: Does what the docs tell it, for as long as it is on.
+run: always
+collections: {a: write}

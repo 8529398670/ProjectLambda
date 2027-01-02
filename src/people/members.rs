@@ -301,9 +301,9 @@ impl People {
 			Ok( ( account , zone , crate::api_keys::show_for( tx , id , now )? ) )
 		})?;
 		let instance = self.instance( account.instance ).ok_or_else( no_member )?;
-		let ( groups , runs ) = instance.database.view( |tx| {
+		let ( groups , runs , always ) = instance.database.view( |tx| {
 			let groups = crate::lists::groups_with_members( tx )?;
-			Ok( ( groups , crate::schedules::show_for( tx , id )? ) )
+			Ok( ( groups , crate::schedules::show_for( tx , id )? , crate::always::show_for( tx , id )? ) )
 		})?;
 		let groups = groups.into_iter().filter( |( .. , members )| members.contains( &id ) );
 		let groups = groups
@@ -317,6 +317,7 @@ impl People {
 			( "groups" , Json::List( groups.collect() ) ) ,
 			( "keys" , keys ) ,
 			( "schedules" , runs ) ,
+			( "always" , always ) ,
 			( "use" , self.show_use( &instance , id )? ) ,
 		];
 		Ok( shown.into_iter().map( |( name , value )| ( name.to_owned() , value ) ).collect() )

@@ -70,6 +70,17 @@ impl Failing {
 	}
 }
 
+/// Says that an always-on lambda fails again and again, or that it works.
+pub( super ) fn set( people: &People , lambda: &Piece , is_failing: bool ) -> Result<()> {
+	let place = lambda.id.as_bytes();
+	let database = people.database();
+	if is_failing {
+		return database.update( |tx| tx.replace( FAILING , place , &lambda.version ) );
+	}
+	let is_there = database.view( |tx| Ok( tx.get::<Uuid>( FAILING , place )?.is_some() ) )?;
+	if is_there { database.update( |tx| tx.delete( FAILING , place ) ) } else { Ok( () ) }
+}
+
 /// The lambdas that failed so often and have not worked since, with the version that did.
 ///
 /// # Errors

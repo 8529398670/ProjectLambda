@@ -696,6 +696,7 @@ person:
   never_used: Never used
   schedule: Runs at its times
   trigger: Runs when something changes
+  always: "Runs all the time, since {time}"
   paused: Paused
   ran: "Ran last {time}"
   pick: What you picked for all docs
@@ -2152,6 +2153,31 @@ jobs:
   log_button: Log
   result_button: Result
   cancel_button: Cancel
+
+always:
+  heading: Lambdas that stay
+  of: "Lambdas that stay, in {instance}"
+  body: These run all the time, for this whole instance. On this host {most} can be on, with {memory} together.
+  about: It runs for you, in {instance}, until you switch it off. It can use only what you pick here, and nothing that only your devices can read.
+  can: What it can do with each collection
+  on: Switch on
+  off_button: Switch off
+  change: Change
+  again: Save and start it again
+  is_on: It is on and starts in a moment.
+  is_off: It is off, and remembers where it was.
+  for: "On for {person}, since {time}"
+  nobody: somebody who is gone
+  memory: "Holds {memory} while it is on"
+  next: "Starts again {time}"
+  "off": "Off"
+  runs: Running
+  starts: Starts
+  stops: Stops
+  waits: "It stopped {count} times in a row: {reason}"
+  no_person: It waits, because whoever switched it on is not here any more. Switch it on yourself.
+  no_collection: It waits, because one of its collections is gone.
+  no_room: It waits for memory.
 
 schedules:
   heading: Schedules

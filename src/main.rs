@@ -18,6 +18,7 @@ use jiff::tz::TimeZone;
 use link::Pass;
 use projectlambda::activity::By;
 use projectlambda::alerts::{ Alerts , Curl };
+use projectlambda::always::{ self , Always };
 use projectlambda::api_keys::ApiKeys;
 use projectlambda::apps::Apps;
 use projectlambda::asking::Asking;
@@ -1056,6 +1057,16 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		sandboxes: Arc::clone( &sandboxes ) ,
 	});
 	schedules.register( &mut registry );
+	let always = Always::new(
+		always::Parts {
+			people: Arc::clone( &people ) ,
+			apps: Arc::clone( &apps ) ,
+			lambdas: Arc::clone( &lambdas ) ,
+			sandboxes: Arc::clone( &sandboxes ) ,
+		} ,
+		settings.always ,
+	);
+	always.register( &mut registry );
 	let webhooks = Webhooks::new(
 		Arc::clone( &people ) ,
 		settings.sandboxes.private_addresses.clone() ,
@@ -1156,6 +1167,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 		settings.updating ,
 		Arc::clone( &door ) ,
 		Arc::clone( &jobs ) ,
+		Arc::clone( &always ) ,
 		Arc::clone( &engine ) ,
 		Arc::clone( &dispatcher ) ,
 		closed ,
@@ -1382,8 +1394,8 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			// Two hosts at once would both tell the same.
 			let door = Arc::clone( &door );
 			telling = Some( {
-				let [ here , there , at_times , sending , noting , letting ] =
-					[ (); 6 ].map( |()| Arc::clone( &door ) );
+				let [ here , there , at_times , sending , noting , letting , staying ] =
+					[ (); 7 ].map( |()| Arc::clone( &door ) );
 				(
 					notices.start( move || !here.is_closed() )? ,
 					told.start( move || !there.is_closed() )? ,
@@ -1391,6 +1403,7 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 					webhooks.start( move || !sending.is_closed() )? ,
 					notes.start( move || !noting.is_closed() )? ,
 					asking.start( move || !letting.is_closed() )? ,
+					always.start( move || !staying.is_closed() )? ,
 					usage.start()? ,
 					reports.start()? ,
 				)
@@ -1401,6 +1414,11 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 			looking = Some( alerts.start( look )? );
 		}
 		let ( at_once , first ) = ( Arc::clone( &sandboxes ) , Arc::clone( &jobs ) );
+		let also = Arc::clone( &always );
+		let first = move || {
+			first.stop();
+			also.stop();
+		};
 		let server = Server::new( settings , dispatcher , connection_key , files , apps )
 			.with_only_app( people.pack().map( |pack| pack.slug() ) );
 		#[ cfg( feature = "portal" ) ]
@@ -1414,11 +1432,15 @@ fn serve( alone: Option<u16> , closed: Option<String> ) -> Result<()> {
 				.with_moving( moving )
 				.with_door( door ) ,
 		)
-		.serve( listener , stopped( stop , move || first.stop() , move || at_once.stop() ) )
+		.serve( listener , stopped( stop , first , move || at_once.stop() ) )
 		.await;
 		// Lambdas can use the host until the last call has ended. Jobs have longer for that than
 		// the calls that someone waits for.
-		tokio::task::spawn_blocking( move || jobs.wait() ).await?;
+		tokio::task::spawn_blocking( move || {
+			jobs.wait();
+			always.wait();
+		})
+		.await?;
 		drop( ( looking , telling ) );
 		engine.stop();
 		sandboxes.stop();

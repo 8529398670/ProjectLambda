@@ -218,6 +218,9 @@ pub const BOX_TIMES: Bucket = Bucket( "box_times" );
 pub const SCHEDULES: Bucket = Bucket( "schedules" );
 /// Those that are not paused, by the time of the next run, the account and the ID.
 pub const SCHEDULES_DUE: Bucket = Bucket( "schedules_due" );
+/// The always-on lambdas that were switched on, and the last note of each, by the lambda.
+pub const ALWAYS: Bucket = Bucket( "always" );
+pub const ALWAYS_NOTES: Bucket = Bucket( "always_notes" );
 /// What outgoing webhooks still have to send, by the time of the next try and an ID.
 pub const CALLBACKS: Bucket = Bucket( "callbacks" );
 /// The secrets of incoming webhooks, by the ID that is in the address.
@@ -404,7 +407,7 @@ pub const HOST_BUCKETS: [ Bucket; 82 + cfg!( feature = "portal" ) as usize ] = [
 	PORTAL ,
 ];
 /// Every bucket of an instance's database. The values in `BODIES` are no records.
-pub const INSTANCE_BUCKETS: [ Bucket; 59 ] = [
+pub const INSTANCE_BUCKETS: [ Bucket; 61 ] = [
 	CARRIED ,
 	OFFERED ,
 	MIRROR_DOCS ,
@@ -462,6 +465,8 @@ pub const INSTANCE_BUCKETS: [ Bucket; 59 ] = [
 	BOX_TIMES ,
 	SCHEDULES ,
 	SCHEDULES_DUE ,
+	ALWAYS ,
+	ALWAYS_NOTES ,
 	CALLBACKS ,
 	HOOKS ,
 ];

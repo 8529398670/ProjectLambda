@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod activity;
 pub mod alerts;
+pub mod always;
 pub mod api_keys;
 pub mod apps;
 pub mod asking;

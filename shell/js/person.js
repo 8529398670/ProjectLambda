@@ -123,11 +123,12 @@ const Person = {
 	},
 
 	// runs has the keys for scripts, and what runs without them.
-	runs( { keys , schedules } ) {
-		if ( keys.length + schedules.length === 0 ) return null;
+	runs( { keys , schedules , always = [] } ) {
+		if ( keys.length + schedules.length + always.length === 0 ) return null;
 		const ofKeys = keys.map( ( { name , used_at } ) => Build.row( { icon: "key" , name , details: [ used_at ? Text.get( "devices.used" , { time: Build.time( used_at ) } ) : Text.get( "person.never_used" ) ] } ) );
 		const others = schedules.map( ( { name , is_trigger , is_paused , ran_at } ) => Build.row( { icon: is_trigger ? "lightning" : "clock" , name , details: [ Text.get( is_paused ? "person.paused" : is_trigger ? "person.trigger" : "person.schedule" ) , ran_at && Text.get( "person.ran" , { time: Build.time( ran_at ) } ) ] } ) );
-		return Build.card( Text.get( "person.runs" ) , Build.rows( [ ...ofKeys , ...others ] , "" ) );
+		const stay = always.map( ( { name , since } ) => Build.row( { icon: "power" , name , details: [ Text.get( "person.always" , { time: Build.time( since ) } ) ] } ) );
+		return Build.card( Text.get( "person.runs" ) , Build.rows( [ ...ofKeys , ...others , ...stay ] , "" ) );
 	},
 
 	// pick says what the owner's overall pick means for them.

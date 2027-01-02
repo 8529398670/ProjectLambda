@@ -214,6 +214,8 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 	(
 		Who::InstanceAdmin ,
 		&[
+			"always.list" ,
+			"always.save" ,
 			"app_usage.list" ,
 			"errors.list" ,
 			"notes.list" ,
@@ -266,7 +268,10 @@ const RIGHTS: &[ ( Who , &[ &str ] ) ] = &[
 			"actions.list" ,
 			"actions.look_back" ,
 			"actions.next" ,
+			"always.alive" ,
+			"channels.listen" ,
 			"docs.changes" ,
+			"docs.watch" ,
 			"docs.copies" ,
 			"docs.get" ,
 			"docs.key" ,
@@ -564,6 +569,9 @@ fn input_about_people( host: &Host , instance: Uuid , owner: &Someone , verb: &s
 		let seen = owner.shell( host , "everyone.preview" , &input );
 		input[ "hash" ] = seen[ "result" ][ "hash" ].clone();
 	}
+	if verb == "always.save" {
+		( input[ "lambda" ] , input[ "is_on" ] ) = ( "test/lambdas/none".into() , false.into() );
+	}
 	if verb == "members.hand_over" {
 		let removed = owner.shell( host , "members.remove" , &input );
 		assert_eq!( code( &removed ) , "" , "{removed}" );
@@ -649,8 +657,10 @@ fn every_verb_answers_as_the_table_says() {
 				let is_far = someone.name.ends_with( "elsewhere" );
 				let want = match someone.role >= least {
 					_ if is_far => "not_found" ,
-					// This person has no device yet.
-					true if name == "members.end_device" => "not_found" ,
+					// This person has no device yet, and there is no such lambda.
+					true if [ "members.end_device" , "always.save" ].contains( &name ) => {
+						"not_found"
+					}
 					true => "" ,
 					false => "role_too_low" ,
 				};

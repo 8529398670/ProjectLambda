@@ -79,6 +79,7 @@ impl Docs3 {
 			timeout: Duration::from_secs( 1 ) ,
 			needs: Needs {
 				is_warm: false ,
+				is_always: false ,
 				memory: None ,
 				cpu: None ,
 				scratch: 0 ,

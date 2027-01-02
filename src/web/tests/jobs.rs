@@ -19,6 +19,8 @@ use crate::store::{ JOB_DATA , JOBS };
 
 const WORKER: &str = include_str!( "../../../tests/browser/repo/lambdas/worker/main" );
 const HOOK: &str = include_str!( "../../../tests/browser/repo/lambdas/hook/main" );
+const STAY: &str = include_str!( "../../../tests/always/lambdas/stay/main" );
+const STAY_JS: &str = include_str!( "../../../tests/always/lambdas/stay-js/main.js" );
 const DEAF: &str = "#!/bin/sh\nexec sleep 600\n";
 
 /// A page and its jobs. The other page is of the same repo, and lists fewer lambdas.
@@ -42,7 +44,7 @@ fn repo() -> TempDir {
 	for ( name , config ) in [
 		(
 			"start" ,
-			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf, lambdas/hook, lambdas/long]\n" ,
+			"collections: {a: write}\nlambdas: [lambdas/work, lambdas/only, lambdas/deaf, lambdas/hook, lambdas/long, lambdas/stay]\n" ,
 		) ,
 		( "same" , "collections: {a: write}\nlambdas: [lambdas/work]\n" ) ,
 		( "less" , "lambdas: [lambdas/work]\n" ) ,
@@ -59,6 +61,14 @@ fn repo() -> TempDir {
 	] {
 		write( &format!( "lambdas/{name}" ) , "config.yaml" , &format!( "{config}timeout: 30s\n" ) );
 		write( &format!( "lambdas/{name}" ) , "main" , main );
+	}
+	let stay = "run: always\ncollections: {a: write}\n";
+	write( "lambdas/stay-js" , "config.yaml" , stay );
+	write( "lambdas/stay-js" , "main.js" , STAY_JS );
+	for name in [ "stay" , "stay-too" , "stay-big" , "stay-c" , "stay-d" ] {
+		let more = if name == "stay-big" { "memory: 900MB\n" } else { "" };
+		write( &format!( "lambdas/{name}" ) , "config.yaml" , &format!( "{stay}{more}" ) );
+		write( &format!( "lambdas/{name}" ) , "main" , STAY );
 	}
 	folder
 }

@@ -212,6 +212,44 @@ A job runs for up to `max_run`. Besides the verbs above it has:
 
 **A job can call another long lambda** with `lambdas.call`, also one with `jobs_only`, and gets what it gave, up to that lambda's `max_run`. So a small job can do several steps one after the other, each a lambda of its own. `"progress": [0.2, 0.6]` in the call makes what the other one says of its progress that part of the job's. Meanwhile the waiting one does not count toward the limits of the person. The memory of those that are called has to fit into `sandboxes.nested.memory` together. `run.save` and `context.job` are only for the job itself.
 
+## Lambdas that stay
+
+For a feed that is read every few seconds, a connection that stays open to another service, or a bot. `run: always` in `config.yaml` keeps one copy running for the whole instance. Anything that can wait a minute is a [schedule](pages.md#schedules) instead, which holds no memory in between.
+
+**An admin of the instance switches it on**, on the screen Jobs and schedules, and picks what it can do with each of its collections. Importing it starts nothing. It then acts for that person, so what it writes is theirs, unless the collection is one that [only lambdas write](#collections-that-only-lambdas-write).
+
+It is not called, so it cannot have `timeout`, `retries`, `jobs_only`, `max_run`, `health`, `input`, `output` or anything else about calls. A page talks to it with a doc or with a message on a [channel](pages.md), and it calls other lambdas as usual.
+
+It gets one line of JSON when it starts, `{"context": …, "note": …}`. A `main.js` exports `async ( note , context )` instead. Besides the verbs above it has:
+
+| Verb | Input | |
+| --- | --- | --- |
+| `always.alive` | | `stop`, and `reason`. Say it every 20 seconds or so: after 60 without it, it is stopped and started again. If `stop` is true, save the note and end within 30 seconds |
+| `run.save` | `note`, any JSON up to 64 KB | Where it is. The next start gets it |
+| `docs.watch` | `collections`, or nothing for all that it can read, and `after` | A stream of what changes |
+| `channels.listen` | `collection`, `docs`: up to 50 IDs | A stream of what pages send there |
+
+**A stream** never ends by itself. Each event is a line that begins with `data: `, followed by JSON. In JavaScript, `for await ( const event of host.stream( "docs.watch" , { after } ) )` gives the events. In another language, read the answer line by line. At most 12 can be open at once.
+
+| `kind` | In | |
+| --- | --- | --- |
+| `open` | both | The first one. `at` has the place in each collection. Save it in the note |
+| `changed` | `docs.watch` | `collection`, `docs` with the `id` of each, `lost` for those that it cannot see any more, and `next`, the new place. Get a doc with `docs.get` |
+| `message` | `channels.listen` | `doc`, `by` and `message` with `kind` and `data` |
+| `left` | `channels.listen` | `doc`, which is gone or closed to it |
+| `missed` | `channels.listen` | There were more messages than it took, and some are lost |
+| `stop` | both | `reason`. The same as from `always.alive` |
+| `still` | both | Nothing. The connection is there |
+
+**So that nothing is left out**, save the places of `open` and of each `next` as `{"<collection>": "<place>"}`, and give them as `after` at the next start. Without `after` it hears only of what changes from then on.
+
+- **Every end is a failure**, unless it was told to stop: the host starts it again after 1 second, then 2, 4 and so on up to 5 minutes. After five in a row the owner is told. The last line on stderr is shown on the screen, so write there why it ends.
+- **Write nothing on stdout.** That ends it too.
+- **A new version** runs in the test instance for 30 seconds before it goes live. It has to say that it is alive there, with empty collections and no note. Its `allowed_hosts` are open then, so another service sees a second connection for that time.
+- **It sees nothing end-to-end**, and cannot add to such a collection either.
+- **It holds its `memory` all day.** The owner sets how many can be on and how much they get together, 5 and 1.5 GB unless changed. A `main.wasm` or `main.js` needs the least.
+- **What changes every few seconds** is better sent on a channel or kept in one doc than saved as new docs.
+
 ## Webhooks that come in
 
 The owner makes an address for a service on the screen People, and picks the lambda, the collections and what it can do there. The lambda gets what was sent as its `input`:

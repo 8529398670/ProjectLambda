@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Stays, and does what docs and messages tell it.
+
+A doc of the collection whose ID starts with do- has an order, and the answer is a doc with the same
+ID after did-. The place of the last one is in the note, so that none is done twice or left out."""
+
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+got = json.loads( sys.stdin.readline() )
+context = got[ "context" ]
+note = got[ "note" ] or { "count": 0 , "at": None }
+is_quiet = threading.Event()
+
+
+def send( verb , value ):
+	body = { "key": context[ "key" ] , "verb": verb , "input": value }
+	headers = { "Content-Type": "application/json" }
+	request = urllib.request.Request( context[ "address" ] , json.dumps( body ).encode() , headers )
+	return urllib.request.urlopen( request )
+
+
+def ask( verb , **value ):
+	with send( verb , value ) as answer:
+		return json.load( answer )[ "result" ]
+
+
+def events( verb , **value ):
+	with send( verb , value ) as answer:
+		for line in answer:
+			if line.startswith( b"data: " ):
+				yield json.loads( line[ 6: ] )
+
+
+def save( name , data ):
+	ask( "docs.create" , collection="a" , id=name , data=data )
+
+
+def leave( reason ):
+	ask( "run.save" , note={ **note , "left": reason } )
+	os._exit( 0 )
+
+
+def live():
+	while not is_quiet.is_set():
+		said = ask( "always.alive" )
+		if said[ "stop" ]:
+			leave( said[ "reason" ] )
+		time.sleep( 0.3 )
+
+
+def listen():
+	for event in events( "channels.listen" , collection="a" , docs=[ "room" ] ):
+		if event[ "kind" ] == "message":
+			save( f"heard-{event[ 'message' ][ 'data' ]}" , { "by": event[ "by" ] , "doc": event[ "doc" ] } )
+
+
+def do( order ):
+	if order == "end":
+		print( "I was told to end" , file=sys.stderr , flush=True )
+		os._exit( 3 )
+	if order == "print":
+		print( "hello" , flush=True )
+		time.sleep( 60 )
+	if order == "quiet":
+		is_quiet.set()
+		time.sleep( 600 )
+	if order == "eat":
+		kept = []
+		while True:
+			kept.append( bytearray( os.urandom( 1 ) * 10_000_000 ) )
+	if order == "listen":
+		threading.Thread( target=listen , daemon=True ).start()
+
+
+threading.Thread( target=live , daemon=True ).start()
+if note.get( "ends" ):
+	do( "end" )
+for event in events( "docs.watch" , after=note[ "at" ] ):
+	if event[ "kind" ] == "open":
+		note[ "at" ] = event[ "at" ]
+		ask( "run.save" , note=note )
+		# What comes from now on is not missed.
+		save( f"start-{context[ 'request_id' ]}" , { "left": note.get( "left" ) , "count": note[ "count" ] } )
+	elif event[ "kind" ] == "stop":
+		leave( event[ "reason" ] )
+	elif event[ "kind" ] == "changed":
+		note[ "at" ] = { event[ "collection" ]: event[ "next" ] }
+		for doc in event[ "docs" ]:
+			if not doc[ "id" ].startswith( "do-" ):
+				continue
+			order = ask( "docs.get" , collection="a" , id=doc[ "id" ] )[ "data" ][ "order" ]
+			note[ "count" ] += 1
+			note[ "ends" ] = order == "always end"
+			ask( "run.save" , note=note )
+			save( f"did-{doc[ 'id' ][ 3: ]}" , { "count": note[ "count" ] } )
+			do( "end" if note[ "ends" ] else order )

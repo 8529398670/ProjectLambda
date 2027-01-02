@@ -11,6 +11,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{ sleep , sleep_until };
 
 use super::{ Live , MOST_PLACES , Place };
+use crate::always::Running;
 use crate::collections::Collection;
 use crate::encryption::Uuid;
 use crate::json::Json;
@@ -38,6 +39,10 @@ pub( super ) struct Tab {
 	notify: Notify ,
 	/// Whether it may hear nothing any more.
 	is_over: AtomicBool ,
+	/// The always-on lambda that it is for, if it is not for a page.
+	pub lambda: Option<Arc<Running>> ,
+	/// What a lambda calls the docs that it listens to.
+	pub names: BTreeMap<Uuid , String> ,
 }
 
 struct Inner {
@@ -59,6 +64,8 @@ struct Inner {
 	unread: Option<u64> ,
 	/// Whether there are other announcements.
 	has_notes: bool ,
+	/// Whether a lambda was told that it has to stop.
+	is_asked: bool ,
 }
 
 impl Inner {
@@ -108,9 +115,12 @@ impl Tab {
 			is_told: false ,
 			unread: None ,
 			has_notes: false ,
+			is_asked: false ,
 		};
 		let ( notify , is_over ) = ( Notify::new() , AtomicBool::new( false ) );
-		Self { id: Uuid::random() , reach , instance , inner: Mutex::new( inner ) , notify , is_over }
+		let ( id , inner ) = ( Uuid::random() , Mutex::new( inner ) );
+		let ( lambda , names ) = ( None , BTreeMap::new() );
+		Self { id , reach , instance , inner , notify , is_over , lambda , names }
 	}
 
 	/// Listens to one more place, if there are not too many.
@@ -133,6 +143,14 @@ impl Tab {
 			.extract_if( |place , _| place.id() == id )
 			.map( |( place , _ )| place )
 			.collect()
+	}
+
+	/// How its events say which doc or group something is about.
+	pub fn name_of( &self , place: Uuid ) -> ( &'static str , Json ) {
+		match self.names.get( &place ) {
+			Some( doc ) => ( "doc" , doc.as_str().into() ) ,
+			None => ( "place" , place.into() ) ,
+		}
 	}
 
 	pub fn hears( &self , place: &Place ) -> bool {
@@ -186,8 +204,8 @@ pub struct Listener {
 	feed: watch::Receiver<()> ,
 	stopping: watch::Receiver<bool> ,
 	/// When the page has to ask for it anew, as it does for its key. What the page may read can be
-	/// something else by then.
-	ends: Instant ,
+	/// something else by then. One for a lambda goes on for as long as that runs.
+	ends: Option<Instant> ,
 	/// Whether there can be changes that it has not looked for.
 	is_behind: bool ,
 	looked: Instant ,
@@ -213,7 +231,8 @@ impl Listener {
 		stopping: watch::Receiver<bool> ,
 	) -> Self {
 		// What changed since the positions that it was given is new to it.
-		let ( ends , looked ) = ( Instant::now() + PAGE_KEY_LASTS.unsigned_abs() , Instant::now() );
+		let looked = Instant::now();
+		let ends = tab.lambda.is_none().then( || looked + PAGE_KEY_LASTS.unsigned_abs() );
 		Self { live , tab , feed , stopping , ends , is_behind: true , looked }
 	}
 
@@ -222,8 +241,7 @@ impl Listener {
 	pub fn is_cut( &self ) -> bool {
 		self.tab.reach.ending.is_over()
 			|| self.tab.is_over.load( Ordering::Relaxed )
-			|| *self.stopping.borrow()
-			|| Instant::now() >= self.ends
+			|| self.ends.is_some_and( |ends| *self.stopping.borrow() || Instant::now() >= ends )
 	}
 
 	/// Gives what is new.
@@ -291,9 +309,15 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 			.iter()
 			.map( |( name , ( _ , at ) )| ( name.clone() , at.as_str().into() ) )
 			.collect();
-		let first =
-			[ ( "kind" , "open".into() ) , ( "id" , tab.id.into() ) , ( "at" , Json::Object( positions ) ) ];
+		let id = tab.lambda.is_none().then_some( tab.id );
+		let first = [ ( "kind" , "open".into() ) , ( "id" , id.into() ) , ( "at" , Json::Object( positions ) ) ];
 		events.push( Json::object( first ).to_string() );
+	}
+	if let Some( why ) = tab.lambda.as_ref().and_then( |lambda| lambda.why() )
+		&& !std::mem::replace( &mut tab.lock().is_asked , true )
+	{
+		let event = [ ( "kind" , "stop".into() ) , ( "reason" , why.name().into() ) ];
+		events.push( Json::object( event ).to_string() );
 	}
 
 	// Nothing that was sent to a place goes on to whoever cannot read it any more.
@@ -306,7 +330,7 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 	for place in lost {
 		tab.lock().places.remove( &place );
 		live.be_gone( tab , &place );
-		let event = [ ( "kind" , "left".into() ) , ( "place" , place.id().into() ) ];
+		let event = [ ( "kind" , "left".into() ) , tab.name_of( place.id() ) ];
 		events.push( Json::object( event ).to_string() );
 	}
 
@@ -316,7 +340,7 @@ fn look( live: &Live , tab: &Tab , is_behind: bool ) -> anyhow::Result<( Vec<Str
 			tab.lock().watched.iter().map( |( name , at )| ( name.clone() , at.clone() ) ).collect();
 		for ( name , ( collection , at ) ) in watched {
 			// Somebody with a link hears nothing of who else is there, and what a link gives stays.
-			if reach.visit.is_none() {
+			if reach.visit.is_none() && tab.lambda.is_none() {
 				let now = live.docs.lists_now( reach , &collection )?;
 				if tab.lock().lists.insert( name.clone() , now ) != Some( now ) {
 					lists.insert( name.clone() , Json::List( now.map( Json::from ).into() ) );
@@ -408,6 +432,7 @@ mod tests {
 			is_told: true ,
 			unread: None ,
 			has_notes: false ,
+			is_asked: false ,
 		};
 		let place = Uuid::random();
 		for _ in 0..1000 {

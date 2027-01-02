@@ -23,7 +23,7 @@ use crate::connection::{ Answer , By , Events , Outside };
 use crate::encryption::BODY_GROWS;
 use crate::log;
 use crate::room::{ Held , HeldBytes , Seat , Share };
-use crate::wire::{ Failure , Site };
+use crate::wire::{ Failure , Follows , Site };
 
 pub const KEY_PATH: &str = "/_host/key";
 pub const CONNECT_PATH: &str = "/_host/connect";
@@ -55,6 +55,9 @@ const LONGEST_REST: Duration = Duration::from_secs( 60 );
 
 /// The last thing in a stream that is complete. Without it, the browser comes back for the rest.
 const END: &str = r#"{"kind":"end"}"#;
+
+/// What goes to a lambda when nothing happens.
+const STILL: &str = r#"{"kind":"still"}"#;
 
 const EVENTS: &str = "text/event-stream";
 const BYTES: &str = "application/octet-stream";
@@ -297,6 +300,38 @@ async fn send_events(
 			() = sender.closed() => return ,
 		}
 	}
+}
+
+/// Sends what an always-on lambda watches, as it is. What nothing happens in says so, because a
+/// lambda cannot tell a silent stream from a broken one.
+pub( super ) fn plain_events( mut follows: Follows ) -> Response {
+	let ( sender , receiver ) = channel( 1 );
+	tokio::spawn( async move {
+		let mut sent = Instant::now();
+		while !follows.is_cut() && !sender.is_closed() {
+			let ( mut found , is_end ) = follows.take().await;
+			if found.is_empty() && sent.elapsed() >= SIGN_OF_LIFE {
+				found.push( STILL.to_owned() );
+			}
+			if !found.is_empty() {
+				let new: String =
+					found.into_iter().map( |event| format!( "data: {event}\n\n" ) ).collect();
+				let taken = timeout( LONGEST_REST , sender.send( new.into() ) ).await;
+				if !taken.is_ok_and( |taken| taken.is_ok() ) {
+					return;
+				}
+				sent = Instant::now();
+			}
+			if is_end {
+				return;
+			}
+			tokio::select! {
+				() = follows.wait() => {}
+				() = sender.closed() => return ,
+			}
+		}
+	});
+	events_of( receiver )
 }
 
 /// Takes the message and the piece after it apart.

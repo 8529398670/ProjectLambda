@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use super::request::take_action;
 use super::{ Beside , Came , Cookie , Failure , Site };
 use crate::actions::{ About , TAKEN_BACK };
+use crate::always::Running;
 use crate::api_keys::Opener;
 use crate::encryption::{ SignPublicKey , Uuid };
 use crate::jobs::InJob;
@@ -136,6 +137,8 @@ pub struct Run {
 	pub job: Option<InJob> ,
 	/// Whether it did something that the host cannot take back.
 	pub outside: Outside ,
+	/// The always-on lambda that this is, if it is one.
+	pub always: Option<Arc<Running>> ,
 }
 
 impl Reach {
@@ -143,6 +146,18 @@ impl Reach {
 	#[ must_use ]
 	pub fn is_in_job( &self ) -> bool {
 		self.run.as_ref().is_some_and( |run| run.job.is_some() )
+	}
+
+	/// The same for the next request of an always-on lambda. For any other there is nothing.
+	pub( crate ) fn anew( &self ) -> Option<Self> {
+		let run = self.run.as_ref().filter( |run| run.always.is_some() )?;
+		let run = Run {
+			action_id: Uuid::random() ,
+			outside: Outside::default() ,
+			step: Arc::new( run.step.anew() ) ,
+			..run.clone()
+		};
+		Some( Self { run: Some( run ) , ..self.clone() } )
 	}
 
 	/// Notes that a lambda changed something which only lambdas write. An undo of docs does not reach

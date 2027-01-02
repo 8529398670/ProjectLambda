@@ -1,0 +1,3 @@
+description: Does what the docs tell it, in JavaScript.
+run: always
+collections: {a: write}

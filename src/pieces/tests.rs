@@ -159,7 +159,7 @@ fn every_reason_a_folder_is_not_imported() {
 	setup.write( "lambdas/js/config.yaml" , "scratch: 1GB" );
 	setup.lambda( "two" , "" );
 	setup.write( "lambdas/two/main.js" , "" );
-	setup.lambda( "always" , "run: always" );
+	setup.lambda( "always" , "run: always\nretries: 2" );
 
 	let pieces = setup.read();
 	assert_eq!( pieces.all().len() , 0 );
@@ -181,7 +181,7 @@ fn every_reason_a_folder_is_not_imported() {
 		( "lambdas/image" , "it has a main.wasm, which runs without an image" ) ,
 		( "lambdas/js" , "config.yaml: line 1: scratch cannot be there" ) ,
 		( "lambdas/two" , "it has more than one of main, main.js" ) ,
-		( "lambdas/always" , "config.yaml: line 1: run always is not supported yet" ) ,
+		( "lambdas/always" , "config.yaml: line 2: retries is about calls" ) ,
 	];
 	let problems = pieces.problems();
 	assert_eq!( problems.len() , want.len() , "{problems:?}" );

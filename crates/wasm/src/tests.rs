@@ -171,6 +171,10 @@ fn host( asked: &Asked ) -> ( String , Vec<u8> ) {
 			json!( { "status": 404 , "error": { "code": "not_found" , "message": "It is gone." , "what": 3 } } )
 		}
 		"large" => json!( { "status": 200 , "result": "x".repeat( 50_000_000 ) } ) ,
+		"docs.watch" => {
+			let all = "data: {\"kind\":\"open\",\"at\":{}}\n\ndata: {\"kind\":\"still\"}\n\ndata: {\"kind\":\"changed\",\"name\":\"ü\"}\n\n";
+			return ( "200 OK\r\ncontent-type: text/event-stream".to_owned() , all.into() );
+		}
 		_ => json!( { "status": 200 , "result": line } ) ,
 	};
 	( "200 OK".to_owned() , answer.to_string().into() )
@@ -540,6 +544,38 @@ fn javascript_uses_verbs_and_files() {
 			"written": { "about": "eyJuYW1lIjoiYSJ9" , "length": 3 } , "error": [ "not_found" , 404 , 3 , "It is gone." ] ,
 		})
 	);
+}
+
+#[ test ]
+fn javascript_that_stays() {
+	let run = |code: &str| {
+		let mut lambda = js( &[ ( "main.js" , code ) ] , 64 * MIB );
+		lambda.send( "{\"note\":{\"n\":4},\"context\":{\"key\":\"secret\"}}\n" );
+		lambda.finish()
+	};
+	let done = run( r#"export default async ( note ) => {
+		const all = [];
+		const code = await ( async () => {
+			for await ( const event of host.stream( "docs.watch" ) ) all.push( event );
+		})().catch( ( error ) => error.code );
+		const stream = host.stream( "docs.watch" );
+		await stream.next();
+		const meanwhile = ( await host.call( "kv.get" , { n: 5 } ) ).input.n;
+		const refused = await host.stream( "refuse" ).next().catch( ( error ) => error.code );
+		console.log( note , all , code , refused , meanwhile );
+		return "nobody reads this";
+	};"# );
+	assert_eq!( ( done.ended.code , done.stdout.as_str() ) , ( Some( 0 ) , "" ) , "{done:?}" );
+	assert!(
+		done.stderr.contains(
+			r#"{"n":4} [{"kind":"open","at":{}},{"kind":"changed","name":"ü"}] host_unreachable not_found 5"#
+		) ,
+		"{done:?}"
+	);
+	// Every error ends it, also one of the host.
+	let done = run( "export default () => host.call( 'refuse' );" );
+	assert_eq!( done.ended.code , Some( 1 ) , "{done:?}" );
+	assert!( done.stderr.contains( "It is gone." ) , "{done:?}" );
 }
 
 #[ test ]

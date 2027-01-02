@@ -95,6 +95,8 @@ fn the_shell_fits_together() {
 		"actions.next" ,
 		"actions.redo" ,
 		"actions.undo" ,
+		"always.list" ,
+		"always.save" ,
 		"api_keys.choices" ,
 		"api_keys.extend" ,
 		"api_keys.list" ,

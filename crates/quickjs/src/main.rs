@@ -240,6 +240,8 @@ fn run() -> Result<()> {
 				}
 			};
 			match ended {
+				// One that stays has no answer, and it is never called again.
+				Ok( answer ) if answer.is_empty() => process::exit( 0 ) ,
 				Ok( answer ) => {
 					if writeln!( io::stdout().lock() , "{answer}" ).is_err() {
 						give_up( "the answer could not be written" );

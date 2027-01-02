@@ -18,7 +18,7 @@ const JobList = {
 			list.append( ...items.map( ( job ) => this.row( job ) ) );
 			this.offer( older , next );
 		});
-		const [ { items , next } , schedules ] = await Promise.all( [ Transport.send( "jobs.list" , this.wanted() ) , Schedules.card( this.accounts ) ] );
+		const [ { items , next } , schedules , always ] = await Promise.all( [ Transport.send( "jobs.list" , this.wanted() ) , Schedules.card( this.accounts ) , AlwaysOn.cards( this.accounts ) ] );
 		this.fill( list , items );
 		this.offer( older , next );
 		this.watch( list , items );
@@ -27,7 +27,7 @@ const JobList = {
 			this.only = choice.value;
 			Shell.open();
 		});
-		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , schedules , Build.card( Text.get( "jobs.all" ) , list , Build.buttons( older ) ) ];
+		return [ this.accounts.length > 1 && Build.card( "" , Build.field( Text.get( "switch.heading" ) , choice ) ) , schedules , ...always , Build.card( Text.get( "jobs.all" ) , list , Build.buttons( older ) ) ];
 	},
 
 	wanted() {

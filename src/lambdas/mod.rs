@@ -1,5 +1,6 @@
 //! A call of a lambda, from the page or lambda that asks for it to the answer.
 
+mod always;
 mod answer;
 mod check;
 mod failing;
@@ -18,6 +19,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use zeroize::Zeroizing;
 
+pub( crate ) use self::always::AlwaysRun;
 pub( crate ) use self::check::ONLY_STARTED;
 pub use self::check::Tester;
 pub use self::failing::failing;
@@ -187,6 +189,7 @@ impl Lambdas {
 			.pieces()
 			.find_in( reach.trial.as_deref() , &name , PieceKind::Lambda )
 			.map_err( |_| Failure::not_found( &format!( "There is no lambda {written}." ) ) )?;
+		check_takes_calls( &lambda )?;
 		Ok( Found { lambda , called: name } )
 	}
 
@@ -210,6 +213,7 @@ impl Lambdas {
 		let found = self.apps.pieces().find_in( None , called , PieceKind::Lambda );
 		let lambda =
 			found.map_err( |_| Failure::not_found( &format!( "There is no lambda {called}." ) ) )?;
+		check_takes_calls( &lambda )?;
 		Ok( Found { lambda , called: called.to_owned() } )
 	}
 
@@ -454,6 +458,7 @@ impl Lambdas {
 			page: page_of( reach , job ) ,
 			job: within.clone() ,
 			outside: asked.outside.clone() ,
+			always: None ,
 		};
 		let into = self.read_into( reach , lambda , instance , asked.input )?;
 		let its_reach = reach_of( asked , keyed , run , into );
@@ -687,6 +692,18 @@ impl Lambdas {
 	}
 }
 
+/// Fails for one that always runs.
+fn check_takes_calls( lambda: &Piece ) -> Result<() , Failure> {
+	if !lambda.needs.is_always {
+		return Ok( () );
+	}
+	let message = format!(
+		"{} always runs and takes no calls. Write a doc that it watches, or send a message." ,
+		lambda.name
+	);
+	Err( Failure::not_supported( &message ) )
+}
+
 /// Checks what is sent to a lambda, if that says what it takes.
 ///
 /// # Errors
@@ -906,7 +923,7 @@ fn reach_with(
 	}
 }
 
-/// The start of what a lambda writes on stderr.
+/// The start of what a lambda writes on stderr, or the end of it.
 #[ derive( Default ) ]
 struct Stderr {
 	kept: Vec<u8> ,
@@ -920,10 +937,22 @@ impl Stderr {
 		self.is_cut |= fits < bytes.len();
 	}
 
-	/// The last line of it.
+	/// Adds more and keeps only the end.
+	fn add_last( &mut self , bytes: &[ u8 ] ) {
+		self.kept.extend_from_slice( bytes );
+		if self.kept.len() > MOST_STDERR {
+			self.kept.drain( ..self.kept.len() - MOST_STDERR / 2 );
+		}
+	}
+
+	/// The last line of it that is not indented. In JavaScript an error comes before the places it
+	/// went through, and in Python after them, and only the places are indented.
 	fn last( &self , secrets: &Secrets ) -> Option<String> {
 		let text = secrets.hide( &String::from_utf8_lossy( &self.kept ) );
-		let line = text.lines().rev().find( |line| !line.trim().is_empty() )?;
+		let has_text = |line: &&str| !line.trim().is_empty();
+		let is_outside = |line: &&str| !line.starts_with( [ ' ' , '\t' ] );
+		let mut lines = text.lines().rev().filter( has_text );
+		let line = lines.clone().find( is_outside ).or_else( || lines.next() )?;
 		Some( line.trim().chars().filter( |sign| !sign.is_control() ).take( LONGEST_LINE ).collect() )
 	}
 

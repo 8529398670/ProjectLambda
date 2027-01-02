@@ -20,7 +20,7 @@ use crate::wire::{ Call , Input , Reach };
 pub( crate ) const ONLY_STARTED: &str = "it was only started and not called";
 
 /// How long a check waits for its turn. Calls of people go on meanwhile.
-const LONGEST_WAIT: Duration = Duration::from_secs( 10 * 60 );
+pub( super ) const LONGEST_WAIT: Duration = Duration::from_secs( 10 * 60 );
 
 /// How long a lambda may take until it runs, without a sample to call it with.
 const LONGEST_START: Duration = Duration::from_secs( 60 );
@@ -52,8 +52,14 @@ impl Lambdas {
 		};
 		let missing = lambda.secrets.iter().find( |name| !is_open( name ) );
 		match ( &lambda.health , missing ) {
-			( None , _ ) => self.check_start( lambda , tester ).map( |()| None ) ,
-			( Some( _ ) , Some( name ) ) => {
+			( None , None ) if lambda.needs.is_always => {
+				self.check_always( lambda , trial , tester ).map( |()| None )
+			}
+			( None , None ) => self.check_start( lambda , tester ).map( |()| None ) ,
+			( None , Some( _ ) ) if !lambda.needs.is_always => {
+				self.check_start( lambda , tester ).map( |()| None )
+			}
+			( _ , Some( name ) ) => {
 				self.check_start( lambda , tester )?;
 				Ok( Some( format!(
 					"{ONLY_STARTED}, because the test instance has no secret {name} \

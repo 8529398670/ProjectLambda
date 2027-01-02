@@ -2,6 +2,7 @@
 
 mod access;
 mod accounts;
+mod always;
 mod apart;
 mod api_keys;
 mod asking;
@@ -77,6 +78,7 @@ use self::client::{ Answer , send_from , send_to };
 use super::{ Files , ForLambdas , Server , own_texts , serve_lambdas };
 use crate::alerts::Alerts;
 use crate::alerts::tests::Phone;
+use crate::always::{ self as always_parts , Always };
 use crate::api_keys::ApiKeys;
 use crate::apps::Apps;
 use crate::asking::Asking;
@@ -291,6 +293,7 @@ struct Host {
 	pass: Pass ,
 	sandboxes: Arc<Sandboxes> ,
 	schedules: Arc<Schedules> ,
+	always: Arc<Always> ,
 	sites: Arc<Sites> ,
 	webhooks: Arc<Webhooks> ,
 	clients: Arc<Clients> ,
@@ -577,10 +580,20 @@ impl Host {
 		logs.register( Arc::clone( &people ) , &mut registry );
 		LockVerbs { people: Arc::clone( &people ) , last: settings.locks_last }
 			.register( &mut registry );
+		let always = Always::new(
+			always_parts::Parts {
+				people: Arc::clone( &people ) ,
+				apps: Arc::clone( &apps ) ,
+				lambdas: Arc::clone( &calls ) ,
+				sandboxes: Arc::clone( &sandboxes ) ,
+			} ,
+			settings.always ,
+		);
+		always.register( &mut registry );
 		let host = engine::Host {
 			people: Arc::clone( &people ) ,
 			apps: Arc::clone( &apps ) ,
-			lambdas: calls ,
+			lambdas: Arc::clone( &calls ) ,
 			docs ,
 			attached: Arc::clone( &attached ) ,
 			sandboxes: Arc::clone( &sandboxes ) ,
@@ -689,6 +702,7 @@ impl Host {
 			settings.updating ,
 			Arc::clone( &door ) ,
 			Arc::clone( &jobs ) ,
+			Arc::clone( &always ) ,
 			Arc::clone( &engine ) ,
 			Arc::clone( &dispatcher ) ,
 			None ,
@@ -724,6 +738,7 @@ impl Host {
 			pass ,
 			sandboxes ,
 			schedules ,
+			always ,
 			sites ,
 			webhooks ,
 			clients ,
@@ -815,9 +830,11 @@ impl Host {
 	fn stop( &mut self ) {
 		if let ( Some( stop ) , Some( ended ) ) = ( self.stop.take() , self.ended.take() ) {
 			self.jobs.stop();
+			self.always.stop();
 			let _ = stop.send( () );
 			runtime().block_on( ended ).unwrap();
 			self.jobs.wait();
+			self.always.wait();
 		}
 	}
 }

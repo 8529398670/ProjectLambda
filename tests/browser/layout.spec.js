@@ -253,6 +253,15 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 				return Manage.enter( () => [ name , Build.card( "" , Build.rows( [ row() , row( { paused: "failed" } ) , row( { cron: undefined , changes: name , paused: "flood" } ) ] , "" ) ) ] );
 			} , LONG );
 			await check( "schedules" );
+			await owner.evaluate( ( name ) => {
+				const at = new Date().toISOString();
+				const place = { instance: { id: "x" , name } };
+				const one = { lambda: `repo/lambdas/${name}` , description: name , memory: 256e6 , is_on: true , person: name , since: at , can: { [ name ]: "change" } , collections: { [ name ]: "change" } };
+				const list = Build.make( "div" , "shell-rows" );
+				AlwaysOn.fill( list , place , { items: [ { ...one , state: "runs" } , { ...one , state: "waits" , failures: 12 , reason: name , next_at: at } , { ...one , state: "no_person" } ] } );
+				return Manage.enter( () => [ name , Build.card( name , list ) , AlwaysOn.form( place , one )[ 1 ] ] );
+			} , LONG );
+			await check( "always" );
 			await owner.evaluate( ( name ) => Manage.enter( () => [ name , Build.card( "" , Build.rows( [ Webhooks.row( { name , address: `https://example.com/${name}` , at: new Date().toISOString() , wrong: name } , { id: "x" } ) ] , "" ) ) , Webhooks.secret( `whsec_${name}` ) ] ) , LONG );
 			await check( "webhooks" );
 			await open( "/_host/security" );
@@ -427,7 +436,7 @@ for ( const [ name , { touch , ...viewport } ] of Object.entries( SIZES ) ) {
 					"everyone.preview": { will: members.slice( 1 , 4 ).map( ( { id , name } ) => ( { account: id , name , instance: { id: "x" , name } } ) ) , not: [ "role_too_low" , "above" ].map( ( why ) => ( { account: why , name , instance: { id: "x" , name } , why } ) ) , hash: "h" },
 					"why.look": { why: "no_key" , app: "a" , name , owner: name },
 					"members.left": { items: [ { account: "z" , name , at , docs: 1000 , sealed: 1000 , apps: [ { name , docs: 1000 } , { name , docs: 1000 } ] } ] },
-					"everyone.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , groups: [ { id: "g" , name } ] , keys: [ { name , used_at: at } , { name , used_at: null } ] , schedules: [ { name , is_trigger: true , is_paused: true , ran_at: at } , { name , is_trigger: false , is_paused: false , ran_at: null } ] , pick: { host_access: "chosen" , key_access: "none" , owner_recovery: "on" , is_own: true } , places: [ { account: "q" , instance: { id: "z" , name } , role: "instance-admin" , groups: [ { id: "g" , name } ] , ends: "2030-12-31" , is_over: false , apps: [ { id: "a" , name , may_open: true } ] , use: { used: 9e9 } } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
+					"everyone.look": { ...members[ 1 ] , joined_at: at , invited_by: name , devices: [ { id: "1" , name , used_at: at } , { id: "2" , name: "Safari on iPhone" , used_at: at } ] , groups: [ { id: "g" , name } ] , keys: [ { name , used_at: at } , { name , used_at: null } ] , schedules: [ { name , is_trigger: true , is_paused: true , ran_at: at } , { name , is_trigger: false , is_paused: false , ran_at: null } ] , always: [ { name , since: at } ] , pick: { host_access: "chosen" , key_access: "none" , owner_recovery: "on" , is_own: true } , places: [ { account: "q" , instance: { id: "z" , name } , role: "instance-admin" , groups: [ { id: "g" , name } ] , ends: "2030-12-31" , is_over: false , apps: [ { id: "a" , name , may_open: true } ] , use: { used: 9e9 } } ] , may_help: true , second: { codes: true , passkeys: 20 , is_locked: true } , own_role: "owner" , apps: [ { id: "a" , name , opened_at: at , may_open: true } , { id: "b" , name , opened_at: null , may_open: false } ] , use: { limits , usual , used: 9e9 , docs: 4e9 , files: 2e9 , trash: 1e9 , copies: 1e9 , jobs: 1e9 } , instance: { id: "x" , name } },
 					"invites.list": { items: [ invite , { ...invite , id: "j" , places: 1000 , count: 999 , joined: [ name , name , name ] } , { ...invite , id: "k" , state: "stopped" } , { ...invite , id: "l" , state: "over" } , { ...invite , id: "m" , state: "full" , places: 7 , count: 7 } ] },
 					"app_rights.list": { items: [ { id: "a" , name , is_limited: true , people: [ "d" ] , groups: [ "g" ] , off: [] } , { id: "b" , name , is_limited: false , people: [] , groups: [] , off: [ "c" ] } ] , groups: [ { id: "g" , name } ] },
 					"instances.limits": { limits , usual },

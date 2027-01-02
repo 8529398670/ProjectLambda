@@ -812,6 +812,10 @@ impl Jobs {
 			return Err( Failure::too_big( most , size ).into() );
 		}
 		let reach = call.reach()?;
+		if let Some( always ) = reach.run.as_ref().and_then( |run| run.always.as_ref() ) {
+			always.save_note( &text )?;
+			return Ok( nothing() );
+		}
 		if let Some( live ) = own_job( call )? {
 			if !reach.is_keyed {
 				let instance =
@@ -840,6 +844,10 @@ impl Jobs {
 	/// Also answers the lambdas that the one of the job calls.
 	fn cancelled( self: &Arc<Self> , call: &mut Call , _: &Input ) -> Result<Json> {
 		let run = call.reach()?.run.as_ref();
+		if let Some( why ) = run.and_then( |run| run.always.as_ref() ).and_then( |one| one.why() ) {
+			let found = [ ( "cancelled" , true.into() ) , ( "reason" , why.name().into() ) ];
+			return Ok( Json::object( found ) );
+		}
 		let why = run.and_then( |run| run.job.as_ref() ).and_then( |job| job.live.tell_why() );
 		let reason = why.map( |why| match why {
 			Why::Cancel => "cancel" ,

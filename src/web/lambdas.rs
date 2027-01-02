@@ -16,11 +16,12 @@ use tokio::net::{ TcpListener , UnixListener };
 use tokio::sync::Semaphore;
 
 use super::listener::FromRunner;
+use super::sealed::plain_events;
 use super::{ FOR_LAMBDAS , Response , api , contents , plain , serve };
 use crate::encryption::Uuid;
 use crate::outside::Outside;
 use crate::room::{ Held , Part , Seat , Share };
-use crate::wire::{ Came , Dispatcher , Sent , Site };
+use crate::wire::{ Beside , Came , Dispatcher , Sent , Site };
 
 /// Where lambdas reach the host.
 pub enum ForLambdas {
@@ -138,8 +139,12 @@ pub async fn serve_lambdas(
 					Ok( taken ) => taken ,
 					Err( response ) => return *response ,
 				};
-			let sent = sent( &parts , body , None ).await;
-			let response: Response = api::send( api::dispatch( &dispatcher , sent , held ).await );
+			let sent = Sent { can_follow: true , ..sent( &parts , body , None ).await };
+			let mut envelope = api::dispatch( &dispatcher , sent , held ).await;
+			let response: Response = match envelope.beside.take() {
+				Some( Beside::Follow( follows ) ) => plain_events( *follows ) ,
+				_ => api::send( envelope ) ,
+			};
 			response
 		}
 	};

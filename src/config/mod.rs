@@ -88,6 +88,8 @@ pub struct Settings {
 	pub logs: LogLimits ,
 	/// How long a lock lasts that is not renewed.
 	pub locks_last: Duration ,
+	/// What lambdas that never end can have.
+	pub always: crate::always::Settings ,
 	/// How long the result of a request with a retry key is kept.
 	pub retry_keys: Duration ,
 	/// How many addresses somebody can ask for access to in a day.
@@ -680,6 +682,13 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 	let locks = top.child( "locks" );
 	let locks_last = locks.duration( "last" , 30 * SECOND , SECOND , HOUR );
 	locks.finish();
+	let always_on = top.child( "always" );
+	let always = crate::always::Settings {
+		most: usize::try_from( always_on.number( "most" , 5 , 0 , 100 ) ).unwrap_or( 5 ) ,
+		memory: always_on.size( "memory" , 1536 * MB , 0 , 1000 * GB ) ,
+		quiet: always_on.duration( "quiet" , MINUTE , 10 * SECOND , HOUR ) ,
+	};
+	always_on.finish();
 	let keeping = top.child( "keeping" );
 	let retry_keys = keeping.duration( "retry_keys" , DAY , MINUTE , 30 * DAY );
 	let uploads = keeping.duration( "uploads" , DAY , HOUR , 30 * DAY );
@@ -750,6 +759,7 @@ fn parse( raw: &str , file: &Path ) -> Parsed {
 		people: people_limits ,
 		logs: log_limits ,
 		locks_last ,
+		always ,
 		retry_keys ,
 		asks_a_day ,
 		usage ,

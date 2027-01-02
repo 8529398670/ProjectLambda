@@ -19,6 +19,7 @@ use serde::{ Deserialize , Serialize };
 pub use self::door::{ Door , Inside };
 use crate::COMMIT;
 use crate::activity::{ self , By };
+use crate::always::{ Always , STOP_WAIT };
 use crate::config::Updating as Settings;
 use crate::control::Step;
 use crate::disk::{ write_new , write_over };
@@ -66,6 +67,7 @@ pub struct Update {
 	settings: Settings ,
 	door: Arc<Door> ,
 	jobs: Arc<Jobs> ,
+	always: Arc<Always> ,
 	engine: Arc<Engine> ,
 	dispatcher: Arc<Dispatcher> ,
 	/// Which start of the host was the last to be let in, by the name that the script gave it.
@@ -81,6 +83,7 @@ impl Update {
 		settings: Settings ,
 		door: Arc<Door> ,
 		jobs: Arc<Jobs> ,
+		always: Arc<Always> ,
 		engine: Arc<Engine> ,
 		dispatcher: Arc<Dispatcher> ,
 		name: Option<String> ,
@@ -90,6 +93,7 @@ impl Update {
 			settings ,
 			door ,
 			jobs ,
+			always ,
 			engine ,
 			dispatcher ,
 			file ,
@@ -189,10 +193,12 @@ impl Update {
 		log!( "[stop] closed for an update" );
 		self.engine.stop();
 		self.jobs.stop_within( self.settings.jobs );
+		self.always.stop_within( STOP_WAIT );
 		if !self.door.wait_until_empty( self.settings.calls ) {
 			log!( "[stop] some calls still ran" );
 		}
 		self.jobs.wait();
+		self.always.wait();
 		if cfg!( test ) {
 			// It would end all tests.
 			return;

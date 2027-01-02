@@ -345,7 +345,8 @@ impl Callers for People {
 			} else {
 				self.check_place( reach.account )?;
 			}
-			return Ok( Caller::Lambda( reach ) );
+			// Each thing that an always-on lambda does is an action of its own.
+			return Ok( Caller::Lambda( reach.anew().map_or( reach , Arc::new ) ) );
 		}
 		let found = self.page_keys.find( key , ( self.now )() ).ok_or_else( Failure::key_expired )?;
 		if !is_there( &found.reach ) {

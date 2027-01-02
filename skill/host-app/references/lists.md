@@ -8,6 +8,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 
 | Verb | Page | Lambda |
 | --- | --- | --- |
+| `always.alive` | | Yes |
 | `awake.off` | Yes | |
 | `awake.on` | Yes | |
 | `boxes.close` | Yes | |
@@ -17,6 +18,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `camera.photo` | Yes | |
 | `camera.video` | Yes | |
 | `channels.close` | Yes | |
+| `channels.listen` | | Yes |
 | `channels.open` | Yes | |
 | `channels.send` | Yes | |
 | `docs.access` | Yes | |
@@ -41,6 +43,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.set` | Yes | Yes |
 | `docs.share` | Yes | Yes |
 | `docs.trash` | Yes | Yes |
+| `docs.watch` | | Yes |
 | `entries.add` | Yes | |
 | `entries.delete` | Yes | |
 | `entries.list` | Yes | |

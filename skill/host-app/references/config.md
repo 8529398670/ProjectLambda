@@ -45,7 +45,7 @@ health: {by: title}
 | `memory`, `cpu` | Lambda | What it gets, such as `1GB` and `2`. A `main.wasm` or `main.js` can have 4 GB at most, and always has one processor | `256MB` and `1`, and `64MB` for a `main.wasm` or `main.js` |
 | `scratch` | Lambda | The size of the disk at `/scratch`. Not for a `main.wasm` or `main.js` | No disk |
 | `wasm` | Page | Whether it may run [WebAssembly](pages.md#webassembly) | `false` |
-| `run` | Lambda | `fresh` for a new sandbox for each call, or `warm` | `fresh` |
+| `run` | Lambda | `fresh` for a new sandbox for each call, `warm`, or `always` for [one that stays](lambdas.md#lambdas-that-stay) | `fresh` |
 | `ready` | Lambda | Whether a sandbox waits for the next call: `auto`, `always` or `never` | `auto` |
 | `jobs_only` | Lambda | Whether each call is a job | `false` |
 | `max_run` | Lambda | The longest that a job may take | `15m` |

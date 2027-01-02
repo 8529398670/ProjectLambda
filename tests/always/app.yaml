@@ -1,0 +1,5 @@
+name: Orders
+slug: orders
+icon: check
+pages:
+  /: always/pages/orders

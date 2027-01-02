@@ -42,6 +42,7 @@ The host's repo is two folders above this one. Find it with `cd -P "$( dirname <
 | Keep a picture, a recording or a document | A file attached to a doc, with `host.files` |
 | Reach another site, use a secret, or run a program such as ffmpeg | A lambda. A page can only load pictures, media, fonts and styles, and send requests, from sites in its `allowed_hosts` |
 | Do something at a time, or when a doc changes, while nobody is there | `host.schedules` runs a lambda. See [pages.md](references/pages.md#schedules) |
+| Stay connected to another service, or look every few seconds | A lambda that stays. See [lambdas.md](references/lambdas.md#lambdas-that-stay) |
 | Take what another service sends, such as a payment or a mail | A lambda that the owner gives a webhook on the screen People. See [lambdas.md](references/lambdas.md#webhooks-that-come-in) |
 | Do something that takes more than a few seconds | A job: `host.start`, then `host.follow`. The page can be closed meanwhile |
 | Tell somebody something while the app is closed | `host.notify`, or a lambda with `notify`. See [pages.md](references/pages.md#notifications) |

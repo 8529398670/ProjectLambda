@@ -177,6 +177,13 @@ pub struct Outcome {
 	pub memory: Option<u64> ,
 }
 
+impl Outcome {
+	/// That of a call whose sandbox is not there.
+	pub( crate ) fn gone() -> Self {
+		Self { end: End::Gone , stdout: Vec::new() , took: Duration::ZERO , memory: None }
+	}
+}
+
 /// What a runner takes besides the memory that was asked for.
 #[ derive( Clone , Copy , Debug , Default , PartialEq , Eq ) ]
 pub struct Usage {
