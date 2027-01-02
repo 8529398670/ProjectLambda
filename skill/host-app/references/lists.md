@@ -34,7 +34,7 @@ A page uses the functions of `host`, or `host.send( verb , input )` for a verb t
 | `docs.replace` | Yes | Yes |
 | `docs.restore` | Yes | Yes |
 | `docs.set` | Yes | Yes |
-| `docs.share` | Yes | |
+| `docs.share` | Yes | Yes |
 | `docs.trash` | Yes | Yes |
 | `entries.add` | Yes | |
 | `entries.delete` | Yes | |
@@ -146,6 +146,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `cannot_undo` | 409 | This cannot be taken back. |
 | `changed` | 412 | Something of this was changed since. |
 | `closed_now` | 503 | The host is closed for maintenance. It opens again by itself. |
+| `collection_full` | 507 | There is no room left in this collection. |
 | `connection_ended` | 401 | The sealed connection has ended. |
 | `end_to_end` | 409 | The host cannot open these docs. |
 | `gone_for_good` | 410 | This was deleted for good. |
@@ -190,6 +191,7 @@ A lambda can give codes of its own besides these. `offline` means that there was
 | `not_supported` | 400 |  |
 | `not_sure` | 409 |  |
 | `nothing_to_undo` | 409 | There is nothing to take back or to do again. |
+| `only_lambdas` | 403 | Only the lambdas that … lists can change something there. |
 | `other_request` | 422 | The idempotency key was used for another request. |
 | `out_of_memory` | 500 | The lambda needed more memory than it can have. |
 | `out_of_space` | 507 | The host has no room left to save this. |

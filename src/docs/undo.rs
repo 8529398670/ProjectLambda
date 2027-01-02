@@ -588,7 +588,7 @@ impl Docs {
 					// What would come back. The shell knows the rest by itself.
 					let ( was , body ) =
 						super::trash::last_state( tx , collection.id , uuid , &meta )?;
-					let mut shown = describe( &sight , &was , uuid , false )?;
+					let mut shown = describe( &sight , &was , ( collection.id , uuid ) , false )?;
 					let sealed =
 						was.sealed.as_ref().map( |sealed| sealed.show( &was , &body , false ) );
 					shown.extend( sealed.map( |sealed| ( "sealed".to_owned() , sealed ) ) );

@@ -246,10 +246,60 @@ fn place_for(
 	can: Can ,
 	now: Timestamp ,
 ) -> Result<Under> {
-	// Its UUID follows from nothing, or somebody could make a list of their own there first.
 	let what =
 		[ maker.as_bytes() , collection.as_bytes() , group.as_bytes() , can.as_str().as_bytes() ];
-	let place = [ HOSTS , list_id_for( "list.host" , &what ).as_bytes() ].concat();
+	let on = Json::object( [ ( "group" , group.into() ) , ( "can" , can.as_str().into() ) ] );
+	host_list( tx , maker , &what , vec![ on ] , now )
+}
+
+/// Somebody who can read what is under a list of the host.
+#[ derive( Clone , Copy , Debug , PartialEq , Eq ) ]
+pub( crate ) struct Reader {
+	pub who: Who ,
+	pub until: Option<Timestamp> ,
+}
+
+impl Reader {
+	pub fn of( who: Who ) -> Self {
+		Self { who , until: None }
+	}
+}
+
+/// The list for docs of a collection that these can read. `manager` alone can change them, and is
+/// either an account or a collection that only lambdas write.
+pub( crate ) fn place_readers(
+	tx: &WriteTx ,
+	manager: Uuid ,
+	collection: Uuid ,
+	readers: &[ Reader ] ,
+	now: Timestamp ,
+) -> Result<Under> {
+	let members: Vec<_> = readers
+		.iter()
+		.map( |Reader { who , until }| {
+			let ( name , id ) = match who {
+				Who::Account( id ) => ( "account" , *id ) ,
+				Who::Group( id ) => ( "group" , *id ) ,
+			};
+			let parts = [ ( name , id.into() ) , ( "can" , Can::Read.as_str().into() ) ];
+			Json::object( parts.into_iter().chain( until.map( |until| ( "until" , until.into() ) ) ) )
+		})
+		.collect();
+	let said = Json::List( members.clone() ).to_string();
+	let what = [ manager.as_bytes() , collection.as_bytes() , b"readers" , said.as_bytes() ];
+	host_list( tx , manager , &what , members , now )
+}
+
+/// The list of the host for `what`, which it makes once.
+fn host_list(
+	tx: &WriteTx ,
+	maker: Uuid ,
+	what: &[ &[ u8 ] ] ,
+	others: Vec<Json> ,
+	now: Timestamp ,
+) -> Result<Under> {
+	// Its UUID follows from nothing, or somebody could make a list of their own there first.
+	let place = [ HOSTS , list_id_for( "list.host" , what ).as_bytes() ].concat();
 	let known: Option<Uuid> = tx.get( LIST_NUMBERS , &place )?;
 	let id = known.unwrap_or_else( Uuid::random );
 	if known.is_none() {
@@ -259,14 +309,12 @@ fn place_for(
 			let parts = std::iter::repeat_with( || Uuid::random().0 ).flatten();
 			URL_SAFE_NO_PAD.encode( parts.take( size ).collect::<Vec<u8>>() )
 		};
-		let members = [
-			Json::object( [
-				( "account" , maker.into() ) ,
-				( "can" , "change".into() ) ,
-				( "manages" , true.into() ) ,
-			]) ,
-			Json::object( [ ( "group" , group.into() ) , ( "can" , can.as_str().into() ) ] ) ,
-		];
+		let own = Json::object( [
+			( "account" , maker.into() ) ,
+			( "can" , "change".into() ) ,
+			( "manages" , true.into() ) ,
+		]);
+		let members = [ own ].into_iter().chain( others ).collect();
 		let secret = Json::object( [
 			( "number" , 1_u64.into() ) ,
 			( "check" , raw( KEY_SIZE ).into() ) ,
@@ -277,7 +325,7 @@ fn place_for(
 			( "kind" , "list".into() ) ,
 			( "number" , 1_u64.into() ) ,
 			( "secret" , secret ) ,
-			( "members" , Json::List( members.into() ) ) ,
+			( "members" , Json::List( members ) ) ,
 		])
 		.to_string();
 		let list = List::read( &text )
@@ -297,7 +345,9 @@ fn place_for(
 			heirs: None ,
 		};
 		tx.put( LIST_HEADS , id.as_bytes() , &head )?;
-		super::save::put_group( tx , group , id )?;
+		for group in list.groups() {
+			super::save::put_group( tx , group , id )?;
+		}
 		follow( tx , &list , None , now )?;
 	}
 	Ok( Under { list: id , number: 1 , secret: 1 } )

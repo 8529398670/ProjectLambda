@@ -126,7 +126,8 @@ const Past = {
 
 	// openPeople finds out who did something, and who got something.
 	async openPeople( page , items , people ) {
-		const others = items.filter( ( { is_own } ) => !is_own );
+		// Of what a lambda did where only lambdas write, nobody is told who started it.
+		const others = items.filter( ( { is_own , account } ) => !is_own && account );
 		const missing = [ ...new Set( others.map( ( { account } ) => account ) ) ].filter( ( id ) => !people.has( id ) );
 		if ( missing.length > 0 ) {
 			const names = await Sharing.names( await Sharing.open( page ) , missing );

@@ -282,6 +282,7 @@ const Docs = {
 		const name = this.text( input , "collection" );
 		const found = page.collections.find( ( one ) => one.name === name );
 		if ( !found ) throw this.failure( 403 , "not_listed" , `This page or lambda does not list ${name}.` , { name } );
+		if ( writes && found.is_written ) throw this.failure( 403 , "only_lambdas" , `Only the lambdas that ${name} lists can change something there.` );
 		if ( writes && found.access !== "write" ) throw this.failure( 403 , "not_allowed" , `This page or lambda can only read ${name}.` );
 		return found;
 	},
@@ -503,10 +504,10 @@ const Docs = {
 		return this.showAs( { ...doc.item , ...Picks.hides( page ) && { mode: undefined } , ...list && doc.item.sealed && { can: copy.lists.rights( list.id )?.can ?? "read" } , ...copy.mirrored?.has( doc.item.uuid ) && { is_mirrored: true } } , copy.dataOf( doc ) , chosen );
 	},
 
-	showAs( { id , uuid , revision , mode , owner , by , list , can , created_at , changed_at , delete_at , is_mirrored } , opened , chosen ) {
+	showAs( { id , uuid , revision , mode , owner , by , list , can , through , can_send , created_at , changed_at , delete_at , is_mirrored } , opened , chosen ) {
 		// The page gets plain JavaScript numbers, as from any answer of the host.
 		const data = JSON.parse( JSON.stringify( Fields.pick( opened , chosen ) ) );
-		return { id , uuid , revision , mode , ...owner && { owner } , ...list && { ...by && { by } , list } , ...can && { can } , created_at , changed_at , ...delete_at && { delete_at } , ...is_mirrored && { is_mirrored } , data };
+		return { id , uuid , revision , mode , ...owner && { owner } , ...list && { ...by && { by } , list } , ...can && { can } , ...through && { through , can_send } , created_at , changed_at , ...delete_at && { delete_at } , ...is_mirrored && { is_mirrored } , data };
 	},
 
 	async allOf( page , collection , past ) {

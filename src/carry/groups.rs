@@ -109,8 +109,12 @@ impl Carrying {
 			if left == DocsLeft::default() {
 				continue;
 			}
-			if to.collections.find( &collection.name ).is_none() {
-				missing.push( collection.name.clone() );
+			match to.collections.find( &collection.name ) {
+				None => missing.push( collection.name.clone() ) ,
+				Some( there ) if there.is_written() => {
+					return Err( Failure::only_lambdas( &there.name ).into() );
+				}
+				Some( _ ) => {}
 			}
 			docs.insert( collection.id , ( collection.name.clone() , left ) );
 		}

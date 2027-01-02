@@ -21,9 +21,10 @@ pub( crate ) use along::{
 pub( crate ) use check::{ check_all , has_version };
 pub( crate ) use feed::{ Lost , Position , lose_doc , of_account , thin_lost };
 pub( crate ) use groups::{
-	Everyone , NamedBy , count_with , delete_group , docs_of_everyone , due , end_group , end_unused ,
-	everyone_of , group_for , groups_of , groups_with_members , heir_of , is_in_any , is_lost ,
-	made_groups , missing_in , people_on , place , rename_group , size_of , waits_for ,
+	Everyone , NamedBy , Reader , count_with , delete_group , docs_of_everyone , due , end_group ,
+	end_unused , everyone_of , group_for , groups_of , groups_with_members , heir_of , is_in_any ,
+	is_lost , made_groups , missing_in , people_on , place , place_readers , rename_group , size_of ,
+	waits_for ,
 };
 #[ cfg( test ) ]
 pub( crate ) use guests::test_has_key;

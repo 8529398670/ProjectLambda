@@ -111,7 +111,7 @@ impl Who<'_> {
 
 /// One entry of a batch.
 enum Entry {
-	Plain( Change ) ,
+	Plain( Box<Change> ) ,
 	Sealed( Box<Put> ) ,
 }
 
@@ -150,6 +150,10 @@ pub( super ) struct Writer<'a> {
 	pub keeps_all: bool ,
 	/// Whether it is a mirror that writes. Nobody else changes a doc that only follows another one.
 	pub is_mirror: bool ,
+	/// What a page, a lambda or a script reaches that makes them.
+	pub reach: Option<&'a Reach> ,
+	/// Whether something changed that only lambdas write, so that no undo of docs takes it back.
+	pub is_written: bool ,
 }
 
 impl Docs {
@@ -228,7 +232,8 @@ impl Docs {
 				} else if verb == "docs.undo" {
 					Err( Failure::bad_input( "undoes" , "undoes must say what is taken back." ) )
 				} else {
-					read_change( reach , &instance , verb , &input ).map( Entry::Plain )
+					read_change( reach , &instance , verb , &input )
+						.map( |change| Entry::Plain( Box::new( change ) ) )
 				}
 			});
 			changes.push( read.map_err( |failure| failure.with( "index" , index as u64 ) )? );
@@ -278,7 +283,7 @@ impl Docs {
 					return Err( Failure::timed_out().into() );
 				}
 				let done = match change {
-					Entry::Plain( change ) => writer.run( change ) ,
+					Entry::Plain( change ) => writer.run( *change ) ,
 					Entry::Sealed( put ) => writer.put_sealed( *put ) ,
 				};
 				results.push( done.map_err( |error| at( error , index ) )? );
@@ -304,6 +309,7 @@ impl Docs {
 		let wrong = || Failure::bad_input( "revision" , "revision must be 1 or more." );
 		let revision = revision.filter( |revision| *revision > 0 ).ok_or_else( wrong )?;
 		self.save( call , reach , &instance , &[] , |writer| {
+			writer.enter( &collection )?;
 			writer.go_back( &collection , id , revision ).map( Json::Object )
 		})
 	}
@@ -316,6 +322,7 @@ impl Docs {
 		let id = check_id( "id" , input.text( "id" )? )?;
 		self.end_due( &instance , &collection , trusted_now() )?;
 		self.save( call , reach , &instance , &[] , |writer| {
+			writer.enter( &collection )?;
 			writer.restore( &collection , id ).map( Json::Object )
 		})
 	}
@@ -356,6 +363,7 @@ impl Docs {
 			now: None ,
 			origin: Some( origin ) ,
 		};
+		let mut is_written = false;
 		let saved = self.commit( instance , who , |writer| {
 			still = instance.locks.check( locks )?;
 			going = Some( reach.ending.hold().ok_or_else( Failure::key_expired )? );
@@ -363,9 +371,13 @@ impl Docs {
 			if let Some( retry ) = &call.retry {
 				retry.save_with( writer.tx , &done )?;
 			}
+			is_written = writer.is_written;
 			Ok( done )
 		});
 		drop( ( going , still ) );
+		if is_written && saved.is_ok() {
+			reach.note_written();
+		}
 		saved
 	}
 
@@ -414,6 +426,8 @@ impl Docs {
 				keeps_old: true ,
 				keeps_all: false ,
 				is_mirror: false ,
+				reach: who.opens ,
+				is_written: false ,
 			};
 			let done = work( &mut writer )?;
 			if let Some( recorder ) = writer.recorder.take() {
@@ -518,6 +532,12 @@ impl Writer<'_> {
 	/// Makes one change, and gives what its verb answers.
 	fn run( &mut self , change: Change ) -> Result<Json> {
 		let Change { collection , id , base , create , what , delete_at , placing , .. } = change;
+		self.enter( &collection )?;
+		placing.check( &collection , self.instance.is_test )?;
+		if matches!( what , What::Share ) && !collection.is_written() && !self.instance.is_test {
+			let problem = "Only the docs of a collection with written_by are shared like this.";
+			return Err( Failure::bad_input( "collection" , problem ).into() );
+		}
 		if change.only_adds {
 			placing.check_nothing()?;
 			return self.add( &collection , id , what , delete_at ).map( Json::Object );
@@ -554,7 +574,9 @@ impl Writer<'_> {
 		let shows_created = matches!( what , What::Set( _ ) | What::Replace( _ ) );
 		let created = found.is_none();
 		let mut done = match found {
-			Some( ( doc , meta ) ) => self.change( &collection , doc , &meta , what , delete_at )? ,
+			Some( ( doc , meta ) ) => {
+				self.change( &collection , ( doc , &meta ) , what , delete_at , &placing )?
+			}
 			None if create => self.make( &collection , id , what , delete_at , &placing )? ,
 			None => return Err( no_doc().into() ) ,
 		};
@@ -595,6 +617,12 @@ impl Writer<'_> {
 		meta.key = URL_SAFE_NO_PAD.encode( wrap_doc_key( &self.instance.keys.doc_keys , doc , &key ) );
 		meta.delete_at = delete_at.flatten();
 		meta.list = self.place( collection , placing )?;
+		if collection.is_written() {
+			meta.maker = self.reach.map( |reach| reach.account );
+			if let Some( asked ) = &placing.can_send {
+				meta.senders = self.senders( asked , meta.list )?;
+			}
+		}
 		self.tx.put( DOC_IDS , &id_place( self.instance , collection.id , &meta.id ) , &doc )?;
 		let noted = self.noted( collection , How::Made , &Object::new() , &data );
 		self.put( collection , ( doc , &key ) , None , meta , &data , noted )
@@ -641,7 +669,15 @@ impl Writer<'_> {
 			signed_in: None ,
 			arriving: None ,
 			side: None ,
+			maker: None ,
+			through: self.lambda() ,
+			senders: None ,
 		}
+	}
+
+	/// The name of the lambda that changes something which only lambdas write.
+	fn lambda( &self ) -> Option<String> {
+		self.reach.filter( |reach| reach.account != self.account ).map( |reach| reach.name.clone() )
 	}
 
 	/// What a doc has after its next change, besides what is in it.
@@ -661,6 +697,7 @@ impl Writer<'_> {
 			delete_at: old.delete_at.filter( |at| *at > self.now ) ,
 			signed_in: None ,
 			arriving: None ,
+			through: self.lambda().or_else( || old.through.clone() ) ,
 			..old.clone()
 		}
 	}
@@ -668,12 +705,12 @@ impl Writer<'_> {
 	fn change(
 		&mut self ,
 		collection: &Collection ,
-		doc: Uuid ,
-		old: &Meta ,
+		( doc , old ): ( Uuid , &Meta ) ,
 		what: What ,
 		delete_at: Option<Option<Timestamp>> ,
+		placing: &Placing ,
 	) -> Result<Object> {
-		let is_gone = matches!( what , What::Delete );
+		let ( is_gone , shares ) = ( matches!( what , What::Delete ) , matches!( what , What::Share ) );
 		let ( key , ( data , _held ) ) = if old.sealed.is_some() {
 			self.open_keyed( collection , doc , old )?
 		} else {
@@ -689,6 +726,14 @@ impl Writer<'_> {
 		};
 		let mut meta = self.next_meta( collection , old , is_gone );
 		meta.delete_at = delete_at.unwrap_or( meta.delete_at );
+		if collection.is_written() && shares {
+			if placing.seen_by.is_some() {
+				meta.list = self.place( collection , placing )?;
+			}
+			if let Some( asked ) = &placing.can_send {
+				meta.senders = self.senders( asked , meta.list )?;
+			}
+		}
 		let noted = self.noted( collection , how , &before , &data );
 		let mut done = self.put( collection , ( doc , &key ) , Some( old ) , meta , &data , noted )?;
 		done.extend( more.map( |( name , value )| ( name.to_owned() , value ) ) );
@@ -729,7 +774,7 @@ impl Writer<'_> {
 		self.bring( collection , doc , &meta , &key , data , noted )
 	}
 
-	fn restore( &mut self , collection: &Collection , id: &str ) -> Result<Object> {
+	pub fn restore( &mut self , collection: &Collection , id: &str ) -> Result<Object> {
 		let ( doc , meta ) = self.in_trash( collection , id )?;
 		let ( was , body ) = self.before_trash( collection.id , doc , &meta )?;
 		let key = if was.sealed.is_none() {
@@ -869,7 +914,9 @@ impl Writer<'_> {
 			is_back: false ,
 			size: 0 ,
 			list: meta.list.map( |under| under.list ) ,
+			is_lambdas: collection.is_written() ,
 		};
+		self.is_written |= collection.is_written();
 		// Deleting always works, also when the disk is full.
 		if meta.gone.is_none()
 			&& let actions::Kept::Open( note ) = &kept
@@ -950,6 +997,10 @@ impl Writer<'_> {
 		if !self.instance.collections.is_current( collection ) {
 			return Err( Failure::too_busy( AFTER_SETTINGS ).into() );
 		}
+		// Whatever way a change came here, a person or a mirror makes none of these.
+		if collection.is_written() && ![ collection.id , Uuid( [ 0; 16 ] ) ].contains( &self.account ) {
+			return Err( Failure::only_lambdas( &collection.name ).into() );
+		}
 		// Whoever has it can delete it and bring it back, and nothing else.
 		if !self.is_mirror && meta.gone.is_none() && old.is_some_and( |old| old.gone.is_none() ) {
 			mirrored::check_open( self.tx , doc )?;
@@ -966,7 +1017,12 @@ impl Writer<'_> {
 		}
 		if old.is_none() {
 			// Changes are always saved, also when a person has no room left.
-			self.docs.people.take_storage( self.tx , self.account , body.len() as u64 )?;
+			let more = body.len() as u64;
+			if collection.is_written() {
+				self.docs.people.take_storage_in( self.tx , collection , more )?;
+			} else {
+				self.docs.people.take_storage( self.tx , self.account , more )?;
+			}
 		}
 		if let Some( old ) = old {
 			self.leave_list( collection.id , doc , old , meta )?;

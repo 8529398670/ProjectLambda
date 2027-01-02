@@ -451,6 +451,15 @@ impl Carrying {
 		let what: What = serde_json::from_str( text ).map_err( |_| wrong() )?;
 		let sides = [ Arc::clone( &ends[ 0 ].2 ) , Arc::clone( &ends[ 1 ].2 ) ];
 		self.check_what( &what , from , &sides[ 0 ] )?;
+		// What names one collection can be refused at once. The others say so doc by doc.
+		if let What::Collection { collection } | What::Doc { collection , .. } = &what
+			&& let Some( own ) = sides[ 0 ].collections.by_id( *collection )
+		{
+			let there = sides[ 1 ].collections.find( &own.name );
+			if two_way && own.is_written() || there.is_some_and( |there| there.is_written() ) {
+				return Err( Failure::only_lambdas( &own.name ).into() );
+			}
+		}
 		let end = |at: usize| End {
 			account: ends[ at ].1.id ,
 			instance: ends[ at ].1.instance ,
@@ -634,7 +643,9 @@ impl Carrying {
 			return Err( Failure::not_possible( &message ).into() );
 		}
 		for one in missing {
-			sides[ 1 ].collections.add( &sides[ 0 ].collections.text( one.id )? , &sides[ 1 ].database )?;
+			sides[ 1 ]
+				.collections
+				.add( &sides[ 0 ].collections.text_for_others( &one )? , &sides[ 1 ].database )?;
 		}
 		Ok( () )
 	}
@@ -1143,6 +1154,13 @@ impl Carrying {
 			let problem = format!( "There is no collection {} there." , first.collection.name );
 			return Ok( Some( ( first , Err( Wait::Problem( problem ) ) ) ) );
 		};
+		// The side that is written is the second one, or both are if it goes both ways.
+		let takes =
+			|side: usize , one: &Collection| ( side == 1 || mirror.two_way ) && one.is_written();
+		if takes( side , &first.collection ) || takes( 1 - side , &there ) {
+			let problem = format!( "Only lambdas write in {} there." , there.name );
+			return Ok( Some( ( first , Err( Wait::Problem( problem ) ) ) ) );
+		}
 		let ( state , known ) = other.database.view( |tx| {
 			Ok( ( mirrored::read( tx , there.id , copy )? , mirrored::find( tx , copy , id )? ) )
 		})?;

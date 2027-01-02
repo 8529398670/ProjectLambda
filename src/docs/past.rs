@@ -15,7 +15,7 @@ use super::sealed::show_note;
 use super::trash::last_state;
 use super::undo::count;
 use super::weight::{ CHANGE_WORK , Effort , Weight };
-use super::{ Clock , Docs , Meta , collection , doc_place , find , knows , rights };
+use super::{ Clock , Docs , Meta , collection , doc_place , find , knows , rights , sight_in };
 use crate::actions::{ self , Change , Kept , Moment , Note , Numbered , Taking };
 use crate::collections::Collection;
 use crate::encryption::{ NotUuid , Uuid };
@@ -128,7 +128,7 @@ impl<'a> Past<'a> {
 		check_known( tx , collection , &moment )?;
 		let reader = Reader::new( tx , instance , collection , call )?;
 		let reach = call.reach()?;
-		let sight = Sight::new( tx , reach.account );
+		let sight = sight_in( tx , reach , collection );
 		let effort = Effort::new( looks , reach.asker() );
 		Ok( Self { reader , instance , collection , sight , moment , effort } )
 	}
@@ -229,7 +229,7 @@ impl<'a> Past<'a> {
 		let own = if meta.list.is_some() { rights( &self.sight , meta )? } else { None };
 		let state = state.map( |( meta , data , _held )| {
 			let data = chosen.map_or_else( || data.clone() , |chosen| pick( &data , chosen ) );
-			let mut shown = describe( &self.sight , &meta , doc , false )?;
+			let mut shown = describe( &self.sight , &meta , ( self.collection.id , doc ) , false )?;
 			shown.extend( own.map( |own| ( "can".to_owned() , own.can.as_str().into() ) ) );
 			shown.insert( "data".to_owned() , Json::Object( data ) );
 			Ok( Json::Object( shown ) )
@@ -348,7 +348,8 @@ impl Docs {
 				if meta.sealed.is_none() {
 					let state = past.state( doc , &meta )?;
 					let state = state.map( |( meta , data , _held )| {
-						let mut shown = describe( &past.sight , &meta , doc , false )?;
+						let mut shown =
+							describe( &past.sight , &meta , ( collection.id , doc ) , false )?;
 						// As text, so that no JSON reader on the way loses digits.
 						shown.insert( "data".to_owned() , write_object( &data ).into() );
 						anyhow::Ok( Json::Object( shown ) )
@@ -394,7 +395,8 @@ impl Docs {
 					one.insert( "ended_at".to_owned() , ended_at.into() );
 					if meta.gone.is_some() && !since.is_empty() {
 						let ( was , body ) = last_state( tx , collection.id , doc , &meta )?;
-						let mut shown = describe( &past.sight , &was , doc , false )?;
+						let mut shown =
+							describe( &past.sight , &was , ( collection.id , doc ) , false )?;
 						let sealed = was
 							.sealed
 							.as_ref()

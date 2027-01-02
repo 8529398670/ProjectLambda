@@ -96,6 +96,7 @@ A `main.wasm` and a `main.js` name a verb and its input, as above. For a `main` 
 | `docs.query` | As in a page | As in a page |
 | `docs.get` | `collection`, and `id` or `ids` | The doc, or `items` and `missing` |
 | `docs.create` | `collection`, `data`, `id` if wanted, and in a host-readable collection `group` and `others_can` | `id`, `uuid`, `revision` |
+| `docs.share` | `collection`, `id`, and `seen_by` or `can_send`, only in a [collection that lists the lambda](#collections-that-only-lambdas-write) | `id`, `revision` |
 | `docs.set`, `docs.replace` | `collection`, `id`, `fields` or `data`, and `base_revision` and `create` if wanted | `id`, `revision`, `created` |
 | `docs.remove`, `docs.delete` | `collection`, `id`, and `fields` for `remove` | `id`, `revision` |
 | `docs.trash` | `collection`, and `id`, `limit`, `cursor` if wanted | `items` as they were, with `deleted`, and `next` |
@@ -175,6 +176,26 @@ The docs and files that a lambda changes are part of what the person did, and go
 - **Say so** with the verb `run.outside`, without any input, right before it does that. Otherwise an undo takes back the docs and nobody hears that the event is still there. Then the action cannot be undone, and the person is told.
 - **Or take it back**: name another lambda under `undo` in `config.yaml`, such as `undo: lambdas/remove-event`. An undo calls it with `{ action , direction , input , result }`: the ID of the action, `undo` or `redo`, and what the first call got and gave. If it fails, nothing is undone. It must stand being called twice.
 - **Calls with keys**, so with `docs`, never have their input saved. If they do something outside, they cannot be undone.
+
+## Collections that only lambdas write
+
+For data with rules that a page must not skip, such as a board game, a balance or a score, the owner lists lambdas under `written_by` in the settings of a collection. Then only a call of such a lambda changes anything there, whoever started it. Pages, scripts, other lambdas and the owner can only read, and get `only_lambdas` otherwise.
+
+- **The lambda reads and writes all of it**, and says who else can read a doc: `seen_by` with `docs.create` or `docs.share` is `nobody`, `maker` (whoever started the call), `everyone`, or a list with UUIDs of people and UUIDs or names of groups. Without it the settings decide, which is usually `maker`.
+- **Check the rules yourself.** `context.caller` says who called. The host does not know whose turn it is.
+- **Hide what somebody must not know** in a doc of its own, because whoever reads a doc reads all of it. A hidden doc gets no ID that tells something: whoever makes a doc with the same ID hears that it is taken.
+- **Messages between pages** about such a doc are only for those that `can_send` names: `nobody` (the usual), `readers`, or a list as above of those who can read it.
+- **Not through another lambda**: if a listed lambda calls one that is not listed, that one cannot write there.
+- **Undo**: taking back docs does not reach them. Name a lambda under `undo` that is listed too and puts things right by the rules. Without one the action cannot be undone.
+- **They belong to the collection**, and count for its `storage` and nobody's own. Past that it is `collection_full`.
+
+Say in the README of the repo which settings the owner has to write for it:
+
+```yaml
+name: tables
+new_docs: {encryption: host-readable, seen_by: nobody}
+written_by: [games/lambdas/rook]
+```
 
 ## Jobs
 

@@ -371,7 +371,9 @@ impl Moving {
 		let named = to.collections.find( &one.name );
 		let is_free = own.is_none() && named.is_none();
 		let here = own.as_ref().or( named.as_ref() ).map( |found| found.id );
-		let ( accounts , keys ) = self.common( stage , to )?;
+		let ( mut accounts , keys ) = self.common( stage , to )?;
+		// What only lambdas write belongs to the collection itself.
+		accounts.extend( own.iter().filter( |one| one.is_written() ).map( |one| one.id ) );
 		Ok( Taking {
 			import: id ,
 			from: &stage.instance ,

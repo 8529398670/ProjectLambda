@@ -126,6 +126,9 @@ fn later(
 		let before = ( found.len() , subjects.len() );
 		for one in parts {
 			let ( collection , subject ) = ( one.part.collection , one.part.subject );
+			if one.part.is_lambdas {
+				continue;
+			}
 			if matches!( subject , Subject::Call( _ ) ) {
 				// Who has a doc stays as it is.
 				let kept = actions::note( tx , id , one.number )?;
@@ -224,6 +227,12 @@ impl<'a> Seen<'a> {
 		if self.can( part.collection , part.subject )?.is_none() {
 			return Ok( false );
 		}
+		if part.is_lambdas {
+			return Ok( match part.list {
+				Some( list ) => self.sight.of( part.collection , Some( list ) , false )?.is_some() ,
+				None => false ,
+			});
+		}
 		if self.sight.is_own( by )? || matches!( part.subject , Subject::File( _ ) ) {
 			return Ok( true );
 		}
@@ -238,6 +247,9 @@ impl<'a> Seen<'a> {
 fn is_reached( reach: &Reach , instance: &Instance , done: &[ &str ] , one: &Later ) -> Option<bool> {
 	let mut all = instance.collections.all().into_iter();
 	let collection = all.find( |collection| collection.id == one.collection )?;
+	if collection.is_written() {
+		return None;
+	}
 	if done.contains( &collection.name.as_str() ) {
 		return None;
 	}
@@ -512,6 +524,8 @@ fn show_action(
 	let mut shown = Vec::new();
 	let ( mut docs , mut files ) = ( BTreeSet::new() , BTreeSet::new() );
 	let is_own = seen.sight.is_own( action.account )?;
+	// Who started a lambda that changed something is not told where only lambdas write.
+	let ( mut hides , mut by_lambda ) = ( !is_own , None );
 	let ( mut shares , mut is_all ) = ( Vec::new() , action.parts <= COUNTED as u64 );
 	for one in actions::parts( tx , &seen.going , id , None , COUNTED )? {
 		if let Subject::Call( _ ) = one.part.subject {
@@ -536,11 +550,13 @@ fn show_action(
 		let doc = match one.part.subject {
 			Subject::Doc( doc ) => doc ,
 			Subject::File( file ) => {
+				hides = hides && one.part.is_lambdas;
 				files.insert( file );
 				continue;
 			}
 			Subject::Call( _ ) | Subject::Schedule( _ ) => continue ,
 		};
+		hides = hides && one.part.is_lambdas;
 		if one.part.is_same || !docs.insert( doc ) || shown.len() == NAMES {
 			continue;
 		}
@@ -551,6 +567,9 @@ fn show_action(
 		};
 		let place = doc_place( collection.id , doc );
 		let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { continue };
+		if one.part.is_lambdas {
+			by_lambda = by_lambda.or( meta.through );
+		}
 		let said = match actions::note( tx , id , one.number )? {
 			Kept::Open( note ) => {
 				let note = Note::read( note.as_bytes() )?;
@@ -579,13 +598,15 @@ fn show_action(
 	}
 	// Where somebody else was, and with what, is for nobody but them.
 	let own = |text: &str| if is_own { text.to_owned() } else { String::new() };
-	let through = action.about.through.clone().map( |name| ( "through" , name.into() ) );
+	let hides = hides && shares.is_empty();
+	let through = action.about.through.clone().or( by_lambda );
+	let through = through.map( |name| ( "through" , name.into() ) );
 	let undoes = action.undoes.map( |( of , direction )| {
 		Json::object( [ ( "action" , of.into() ) , ( "direction" , show_direction( direction ) ) ] )
 	});
 	let shown = [
 		( "action" , id.into() ) ,
-		( "account" , action.account.into() ) ,
+		( "account" , ( !hides ).then_some( action.account ).into() ) ,
 		( "is_own" , is_own.into() ) ,
 		( "at" , action.last.into() ) ,
 		( "view" , own( &action.about.view ).into() ) ,

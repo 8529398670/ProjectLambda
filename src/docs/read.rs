@@ -7,7 +7,9 @@ use super::past::Past;
 use super::permits::Permits;
 use super::reader::Reader;
 use super::sealed::show_under;
-use super::{ Docs , Meta , check_id , collection , doc_place , find , may_read , no_doc };
+use super::{
+	Docs , Meta , check_id , collection , doc_place , find , may_read , no_doc , sight_in , written ,
+};
 use crate::encryption::{ NotUuid , Uuid };
 use crate::json::{ Json , Object };
 use crate::lists::Sight;
@@ -49,7 +51,7 @@ impl Docs {
 					let Some( past ) =
 						Past::read( tx , &instance , &collection , call , input , &self.looks )?
 					else {
-						let sight = Sight::new( tx , reach.account );
+						let sight = sight_in( tx , reach , &collection );
 						return Ok( read( tx , &sight , id )?.map( |( doc , _ )| doc ) );
 					};
 					match past.find( &[ id ] )?.get( id ) {
@@ -70,7 +72,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let ( mut items , mut missing ) = ( Vec::new() , Vec::new() );
 			let ( mut size , mut permits ) = ( 0 , Permits::default() );
-			let ( clock , sight ) = ( self.clock() , Sight::new( tx , reach.account ) );
+			let ( clock , sight ) = ( self.clock() , sight_in( tx , reach , &collection ) );
 			let past = Past::read( tx , &instance , &collection , call , input , &self.looks )?;
 			let found = past.as_ref().map( |past| past.find( &ids ) ).transpose()?;
 			let read = |id: &str| match ( &past , &found ) {
@@ -124,7 +126,7 @@ impl Docs {
 		instance.database.view( |tx| {
 			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let past = Past::read( tx , &instance , &collection , call , input , &self.looks )?;
-			let sight = Sight::new( tx , reach.account );
+			let sight = sight_in( tx , reach , &collection );
 			let mut items = Vec::new();
 			let mut size = 0;
 			let mut last = None;
@@ -220,7 +222,12 @@ pub( super ) fn size_of( doc: &Json ) -> u64 {
 
 /// Gives all that is known of a doc but what is in it. `hides` leaves out whose it is. One of an
 /// account that was merged is shown as of the one that stands for it, with the one that signed it.
-pub( super ) fn describe( sight: &Sight , meta: &Meta , doc: Uuid , hides: bool ) -> Result<Object> {
+pub( super ) fn describe(
+	sight: &Sight ,
+	meta: &Meta ,
+	( collection , doc ): ( Uuid , Uuid ) ,
+	hides: bool ,
+) -> Result<Object> {
 	let delete_at = meta.delete_at.map( |at| ( "delete_at".to_owned() , at.into() ) );
 	let parts = [
 		( "id" , meta.id.as_str().into() ) ,
@@ -240,5 +247,9 @@ pub( super ) fn describe( sight: &Sight , meta: &Meta , doc: Uuid , hides: bool 
 	let by = is_told.then( || ( "by".to_owned() , meta.signer().into() ) );
 	let side = meta.side.map( |side| ( "side".to_owned() , side.into() ) );
 	let whose = owner.into_iter().chain( by ).chain( side ).filter( |_| !hides );
-	Ok( parts.into_iter().chain( delete_at ).chain( list ).chain( whose ).collect() )
+	let mut shown = parts.into_iter().chain( delete_at ).chain( list ).chain( whose ).collect();
+	if meta.owner == collection {
+		written::hide_people( &mut shown , meta , sight )?;
+	}
+	Ok( shown )
 }

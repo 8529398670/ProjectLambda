@@ -26,10 +26,14 @@ use crate::json::Json;
 use crate::lists::text::Can;
 use crate::log;
 use crate::store::{ COLLECTIONS , Database , Tx , WriteTx , private_folder };
-use crate::wire::Failure;
+use crate::wire::{ Failure , Reach };
 use crate::yaml::Problem;
 
 use self::file::Settings;
+
+/// Whether a collection can be saved that only lambdas write. The version before the one that first
+/// has this on reads them already, so that going back a version loses nothing.
+pub( crate ) const ARE_WRITTEN: bool = cfg!( test );
 
 /// A group of docs with settings of its own.
 #[ derive( Clone , Debug , PartialEq , Eq ) ]
@@ -46,6 +50,12 @@ pub struct Collection {
 	pub offline: Offline ,
 	pub clash: Clash ,
 	pub keep: Keep ,
+	/// The full names of the only lambdas that can change docs here, if there is such a list. Each
+	/// has the UUID that it had when it was listed, so that another one that gets the name later does
+	/// not write here. One without a UUID is not there yet.
+	pub written_by: Option<BTreeMap<String , Option<Uuid>>> ,
+	/// How many bytes such a collection can store, if that is not what one person can.
+	pub storage: Option<u64> ,
 	/// Another one each time that its settings change, so that nothing in memory is mixed up.
 	pub stamp: Uuid ,
 }
@@ -69,6 +79,8 @@ pub enum SeenBy {
 	Maker ,
 	Group ,
 	Everyone ,
+	/// Only the lambdas that write the collection.
+	Nobody ,
 }
 
 impl SeenBy {
@@ -78,6 +90,7 @@ impl SeenBy {
 			Self::Maker => "maker" ,
 			Self::Group => "group" ,
 			Self::Everyone => "everyone" ,
+			Self::Nobody => "nobody" ,
 		}
 	}
 }
@@ -211,6 +224,9 @@ struct Record {
 	/// Whether it is being deleted for good, which takes a while.
 	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
 	is_going: bool ,
+	/// The UUIDs of the lambdas that its file names as the only ones that write there.
+	#[ serde( default , skip_serializing_if = "BTreeMap::is_empty" ) ]
+	writers: BTreeMap<String , Uuid> ,
 }
 
 /// A collection that was removed and can come back.
@@ -266,8 +282,13 @@ impl SavedMode {
 }
 
 impl Collection {
-	fn new( id: Uuid , settings: Settings ) -> Self {
-		let Settings { name , indexes , encryption , sharing , keep , offline , clash } = settings;
+	fn new( id: Uuid , settings: Settings , writers: &BTreeMap<String , Uuid> ) -> Self {
+		let Settings { name , indexes , encryption , sharing , keep , offline , clash , .. } = settings;
+		let with_id = |name: String| {
+			let id = writers.get( &name ).copied();
+			( name , id )
+		};
+		let written_by = settings.written_by.map( |all| all.into_iter().map( with_id ).collect() );
 		Self {
 			id ,
 			name ,
@@ -277,8 +298,30 @@ impl Collection {
 			offline ,
 			clash ,
 			keep ,
+			written_by ,
+			storage: settings.storage ,
 			stamp: Uuid::random() ,
 		}
+	}
+
+	/// Whether only lambdas that it lists change docs here.
+	#[ must_use ]
+	pub fn is_written( &self ) -> bool {
+		self.written_by.is_some()
+	}
+
+	/// Whether it lists this lambda.
+	#[ must_use ]
+	pub fn is_writer( &self , lambda: Uuid ) -> bool {
+		self.written_by.iter().flat_map( BTreeMap::values ).any( |one| *one == Some( lambda ) )
+	}
+
+	/// The account whose rights count here for a call. All docs of a collection that only lambdas
+	/// write belong to the collection, and its lambdas act for that one. Everybody else is who they
+	/// are, and so is a lambda that another one called.
+	#[ must_use ]
+	pub fn standing( &self , reach: &Reach ) -> Uuid {
+		if reach.run.is_some() && self.is_writer( reach.piece ) { self.id } else { reach.account }
 	}
 
 	/// # Errors
@@ -358,7 +401,7 @@ impl Collections {
 			let path = folder.join( id.to_string() ).join( "config.yaml" );
 			let settings = fs::read_to_string( &path )
 				.map_err( Into::into )
-				.and_then( |text| read( &text ) )
+				.and_then( |text| read( &text , true ) )
 				.with_context( || path.display().to_string() )?;
 			let name = settings.name.clone();
 			if record.name != name {
@@ -375,7 +418,7 @@ impl Collections {
 					other.key()
 				) ,
 				Entry::Vacant( free ) => {
-					free.insert( Arc::new( Collection::new( id , settings ) ) );
+					free.insert( Arc::new( Collection::new( id , settings , &record.writers ) ) );
 				}
 			}
 		}
@@ -433,7 +476,7 @@ impl Collections {
 		modes: BTreeMap<Uuid , SavedMode> ,
 		database: &Database ,
 	) -> Result<Arc<Collection>> {
-		let settings = read( text )?;
+		let settings = read( text , false )?;
 		let name = settings.name.clone();
 		let folder = self.folder.join( id.to_string() );
 		// Nobody else writes during this, so two with one name cannot be made at once.
@@ -459,10 +502,11 @@ impl Collections {
 				state: State { modes , ..State::default() } ,
 				removed_at: None ,
 				is_going: false ,
+				writers: BTreeMap::new() ,
 			};
 			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
 			early::come_back( tx , id , id )?;
-			let made = Arc::new( Collection::new( id , settings ) );
+			let made = Arc::new( Collection::new( id , settings , &record.writers ) );
 			all.insert( name.clone() , Arc::clone( &made ) );
 			Ok( made )
 		});
@@ -483,6 +527,50 @@ impl Collections {
 	#[ must_use ]
 	pub fn by_id( &self , id: Uuid ) -> Option<Arc<Collection>> {
 		self.all().into_iter().find( |one| one.id == id )
+	}
+
+	/// Finds the lambdas that the collections name as their writers and that had no UUID yet. Each
+	/// keeps the one that it gets here, whatever has its name later. `find` gives that of a name.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn find_writers(
+		&self ,
+		database: &Database ,
+		find: impl Fn( &str ) -> Option<Uuid> ,
+	) -> Result<()> {
+		for one in self.all() {
+			let names = one.written_by.iter().flatten().filter( |( _ , id )| id.is_none() );
+			let found: BTreeMap<_ , _> =
+				names.filter_map( |( name , _ )| Some( ( name.clone() , find( name )? ) ) ).collect();
+			if found.is_empty() {
+				continue;
+			}
+			database.update( |tx| {
+				let mut all = self.all.write().expect( "nothing panics with this lock" );
+				let Some( now ) = all.get( &one.name ).filter( |now| now.stamp == one.stamp ) else {
+					return Ok( () );
+				};
+				let mut record = Record::read( tx , one.id )?;
+				for ( name , id ) in &found {
+					record.writers.entry( name.clone() ).or_insert( *id );
+				}
+				tx.put( COLLECTIONS , one.id.as_bytes() , &record )?;
+				// Nothing that is in memory of its docs depends on this, so the stamp stays.
+				let mut new = Collection::clone( now );
+				for ( name , id ) in new.written_by.iter_mut().flatten() {
+					*id = record.writers.get( name ).copied();
+				}
+				all.insert( new.name.clone() , Arc::new( new ) );
+				Ok( () )
+			})?;
+		}
+		Ok( () )
 	}
 
 	/// Whether its settings are still these. Whoever writes asks this inside the transaction, and
@@ -528,27 +616,80 @@ impl Collections {
 		text: &str ,
 		database: &Database ,
 	) -> Result<Result<Arc<Collection> , String>> {
-		let settings = match read( text ) {
+		database.update( |tx| self.change_in( tx , old , text ) )
+	}
+
+	/// The same as a part of a transaction that does more. If that fails later, the settings have to
+	/// be put back with `put_back`.
+	///
+	/// # Errors
+	///
+	/// As `change`.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn change_in(
+		&self ,
+		tx: &WriteTx ,
+		old: &Collection ,
+		text: &str ,
+	) -> Result<Result<Arc<Collection> , String>> {
+		let settings = match read( text , false ) {
 			Ok( settings ) => settings ,
 			Err( error ) => return Ok( Err( format!( "{error:#}" ) ) ) ,
 		};
-		database.update( |tx| {
-			let mut all = self.all.write().expect( "nothing panics with this lock" );
-			check_same( &all , old )?;
-			let name = settings.name.clone();
-			if name != old.name && all.contains_key( &name ) {
-				return Ok( Err( format!( "There is already a collection with the name {name}." ) ) );
+		let mut all = self.all.write().expect( "nothing panics with this lock" );
+		check_same( &all , old )?;
+		let name = settings.name.clone();
+		if name != old.name && all.contains_key( &name ) {
+			return Ok( Err( format!( "There is already a collection with the name {name}." ) ) );
+		}
+		let mut record = Record::read( tx , old.id )?;
+		record.name.clone_from( &name );
+		// One that is taken off the list and put there again is looked for anew.
+		let listed = settings.written_by.as_deref().unwrap_or_default();
+		record.writers.retain( |name , _| listed.contains( name ) );
+		tx.put( COLLECTIONS , old.id.as_bytes() , &record )?;
+		// If the transaction fails after this, the next start copies the name again.
+		write_over( &self.file_of( old.id ) , text.as_bytes() )?;
+		all.remove( &old.name );
+		let new = Arc::new( Collection::new( old.id , settings , &record.writers ) );
+		all.insert( name , Arc::clone( &new ) );
+		Ok( Ok( new ) )
+	}
+
+	/// Gives one the settings again that it had before a change that failed.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	///
+	/// # Panics
+	///
+	/// As `find`.
+	pub fn put_back( &self , old: &Arc<Collection> , text: &str ) -> Result<()> {
+		let mut all = self.all.write().expect( "nothing panics with this lock" );
+		write_over( &self.file_of( old.id ) , text.as_bytes() )?;
+		all.retain( |_ , one| one.id != old.id );
+		all.insert( old.name.clone() , Arc::clone( old ) );
+		Ok( () )
+	}
+
+	/// The settings of one for another instance, where docs from here go. Who writes here says nothing
+	/// about there.
+	///
+	/// # Errors
+	///
+	/// Those of the disk.
+	pub fn text_for_others( &self , one: &Collection ) -> Result<String> {
+		let mut text = self.text( one.id )?;
+		if one.is_written() {
+			for place in [ &[ "written_by" ][ .. ] , &[ "storage" ] , &[ "new_docs" , "seen_by" ] ] {
+				text = crate::config::edit::change( &text , place , None )?;
 			}
-			let mut record = Record::read( tx , old.id )?;
-			record.name.clone_from( &name );
-			tx.put( COLLECTIONS , old.id.as_bytes() , &record )?;
-			// If the transaction fails after this, the next start copies the name again.
-			write_over( &self.file_of( old.id ) , text.as_bytes() )?;
-			all.remove( &old.name );
-			let new = Arc::new( Collection::new( old.id , settings ) );
-			all.insert( name , Arc::clone( &new ) );
-			Ok( Ok( new ) )
-		})
+		}
+		Ok( text )
 	}
 
 	/// Puts one out of reach, with all that is in it. It can come back.
@@ -608,7 +749,7 @@ impl Collections {
 		id: Uuid ,
 		database: &Database ,
 	) -> Result<Result<Arc<Collection> , String>> {
-		let settings = read( &self.text( id )? )?;
+		let settings = read( &self.text( id )? , true )?;
 		database.update( |tx| {
 			let mut all = self.all.write().expect( "nothing panics with this lock" );
 			let name = settings.name.clone();
@@ -621,7 +762,7 @@ impl Collections {
 			}
 			let record = Record { removed_at: None , ..record };
 			tx.put( COLLECTIONS , id.as_bytes() , &record )?;
-			let back = Arc::new( Collection::new( id , settings ) );
+			let back = Arc::new( Collection::new( id , settings , &record.writers ) );
 			all.insert( name , Arc::clone( &back ) );
 			Ok( Ok( back ) )
 		})
@@ -694,7 +835,15 @@ impl Collections {
 ///
 /// With what is wrong with it.
 pub fn check( text: &str ) -> Result<( String , Keep , Vec<Problem> ) , Vec<Problem>> {
-	file::parse( text ).map( |( settings , warnings )| ( settings.name , settings.keep , warnings ) )
+	file::parse( text , false ).map( |( settings , warnings )| ( settings.name , settings.keep , warnings ) )
+}
+
+/// The lambdas that a text names as the only ones that write the collection, and how much it can store.
+/// A text with a mistake names none.
+#[ must_use ]
+pub fn written_in( text: &str ) -> ( Option<Vec<String>> , Option<u64> ) {
+	file::parse( text , true )
+		.map_or( ( None , None ) , |( settings , _ )| ( settings.written_by , settings.storage ) )
 }
 
 /// Reads a collection's file, and logs the warnings about it.
@@ -706,11 +855,12 @@ fn check_same( all: &BTreeMap<String , Arc<Collection>> , old: &Collection ) -> 
 	Err( Failure::changed( None ).into() )
 }
 
-fn read( text: &str ) -> Result<Settings> {
+fn read( text: &str , is_saved: bool ) -> Result<Settings> {
 	let lines = |problems: Vec<Problem>| {
 		problems.iter().map( ToString::to_string ).collect::<Vec<_>>().join( "\n  " )
 	};
-	let ( settings , warnings ) = file::parse( text ).map_err( |problems| anyhow!( lines( problems ) ) )?;
+	let ( settings , warnings ) =
+		file::parse( text , is_saved ).map_err( |problems| anyhow!( lines( problems ) ) )?;
 	for warning in warnings {
 		log!( "[config] warning: the collection {}: {warning}" , settings.name );
 	}
@@ -800,6 +950,7 @@ mod tests {
 				state: kept.clone() ,
 				removed_at: None ,
 				is_going: false ,
+				writers: BTreeMap::new() ,
 			})
 		);
 

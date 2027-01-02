@@ -419,3 +419,46 @@ fn what_a_lambda_did_outside_goes_back() {
 	assert_eq!( code( &take( "undo" ) ) , "" );
 	assert_eq!( ( get( "before" ) , get( "after" ) ) , ( Value::Null , json!( { "n": 1 } ) ) );
 }
+
+#[ test ]
+fn where_only_lambdas_write_one_of_them_takes_it_back() {
+	let page = Page::open();
+	let id = *page.host.people.instance_names().values().next().unwrap();
+	let instance = page.host.people.instance( id ).unwrap();
+	let change = |writers: &str| {
+		let old = instance.collections.find( "a" ).unwrap();
+		let text = format!(
+			"name: a\nnew_docs: {{encryption: host-readable, seen_by: maker}}\nwritten_by: [{writers}]\n"
+		);
+		instance.collections.change( &old , &text , &instance.database ).unwrap().unwrap();
+	};
+	let set = json!( { "verb": "docs.set" , "input": { "collection": "a" , "id": "x" , "fields": { "n": 1 } , "create": true } } );
+	let run = || {
+		let input = json!( { "to": "someone" , "requests": [ set ] } );
+		page.send(
+			&json!( { "verb": "lambdas.call" , "input": { "lambda": "lambdas/mail" , "input": input } } ) ,
+		)
+	};
+	let has = |id: &str| {
+		let get = json!( { "verb": "docs.get" , "input": { "collection": "a" , "id": id } } );
+		page.send( &get )[ "result" ][ "data" ].clone()
+	};
+	let undo = || code( &page.send( &json!( { "verb": "actions.undo" , "input": {} } ) ) );
+
+	// The lambda that takes it back is not listed, so nothing can.
+	change( "test/lambdas/mail" );
+	assert_eq!( code( &run() ) , "" );
+	assert_eq!( has( "x" ) , json!( { "n": 1 } ) );
+	assert_eq!( undo() , "cannot_undo" );
+	// A page writes nothing there, and neither does a lambda that the listed one calls.
+	assert_eq!( code( &page.send( &set ) ) , "only_lambdas" );
+	let through = page.through( &[ "one" ] , std::slice::from_ref( &set ) );
+	assert!( format!( "{through:?}" ).contains( "only_lambdas" ) , "{through:?}" );
+
+	// With both listed the host asks that one, and leaves what the first did to it.
+	change( "test/lambdas/mail, test/lambdas/unmail" );
+	assert_eq!( code( &run() ) , "" );
+	assert_eq!( undo() , "" );
+	assert_eq!( has( "x" ) , json!( { "n": 1 } ) );
+	assert_eq!( has( "noted" )[ "direction" ] , "undo" );
+}

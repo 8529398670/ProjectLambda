@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{ Clash , Encryption , Keep , Offline , SeenBy , Sharing };
+use super::{ ARE_WRITTEN , Clash , Encryption , Keep , Offline , SeenBy , Sharing };
 use crate::config::reader::{ Reader , Section };
 use crate::config::units::{ DAY , SECOND };
 use crate::docs::paths::Path;
@@ -11,7 +11,8 @@ use crate::lists::text::Can;
 use crate::names;
 use crate::yaml::{ self , Problem };
 
-const NOT_YET: [ &str; 2 ] = [ "written_by" , "storage" ];
+/// How many lambdas can write one collection.
+const MOST_WRITERS: usize = 50;
 
 /// How many fields can be indexed.
 const MOST_INDEXES: usize = 20;
@@ -26,6 +27,10 @@ pub( super ) struct Settings {
 	pub keep: Keep ,
 	pub offline: Offline ,
 	pub clash: Clash ,
+	/// The full names of the only lambdas that can change docs there.
+	pub written_by: Option<Vec<String>> ,
+	/// How much such a collection can store, in bytes.
+	pub storage: Option<u64> ,
 }
 
 /// The longest that something can be kept.
@@ -34,19 +39,27 @@ const LONGEST: Duration = Duration::from_secs( 100 * 365 * 24 * 60 * 60 );
 /// Reads the file, and gives the warnings about it too.
 ///
 /// A setting this host does not have yet is a mistake and not a warning. Whoever
-/// wrote it counts on it.
+/// wrote it counts on it. What was saved before is read, also if it is not.
 ///
 /// # Errors
 ///
 /// With everything that is wrong in the file.
-pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<Problem>> {
+pub( super ) fn parse( text: &str , is_saved: bool ) -> Result<( Settings , Vec<Problem> ) , Vec<Problem>> {
 	let node = yaml::parse( text ).map_err( |problem| vec![ problem ] )?;
 	let reader = Reader::default();
 	let top = reader.open( "" , Some( &node ) );
 	let new_docs = top.child( "new_docs" );
-	for ( key , _ ) in top.keys().filter( |( key , _ )| NOT_YET.contains( key ) ) {
-		top.wrong( key , "is not supported yet" );
+	if !ARE_WRITTEN && !is_saved && top.has( "written_by" ) {
+		top.wrong( "written_by" , "is not supported yet" );
 	}
+	let written_by = read_writers( &top );
+	let is_written = written_by.is_some();
+	let storage = top.has( "storage" ).then( || {
+		if !is_written {
+			top.wrong( "storage" , "needs a written_by" );
+		}
+		top.size( "storage" , 0 , 1 , u64::MAX )
+	});
 
 	let name = top.text( "name" , "" );
 	if !names::is_plain( &name ) {
@@ -61,7 +74,13 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 			Encryption::EndToEnd
 		}
 	};
-	let sharing = read_sharing( &top , &new_docs );
+	// The host keeps the rule of who writes there, so it has to be able to read the docs.
+	let encryption = if is_written { Encryption::HostReadable } else { encryption };
+	if is_written && new_docs.has( "encryption" ) && new_docs.text( "encryption" , "" ) == "end-to-end"
+	{
+		new_docs.wrong( "encryption" , "must be host-readable with written_by" );
+	}
+	let sharing = read_sharing( &top , &new_docs , is_written );
 	new_docs.finish();
 	let indexes = top.child( "indexes" );
 	let fields =
@@ -74,6 +93,8 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	// Docs that nobody needs for long are not worth a place on every device.
 	let usual = if keep.is_throwaway { Offline::Off } else { Offline::Edit };
 	let offline = Offline::read( &top , "offline" , usual );
+	// Only the lambda knows its rules, and it does not run on a device.
+	let offline = if is_written { offline.min( Offline::Read ) } else { offline };
 	let clash = match top.text( "clash" , "ask" ).as_str() {
 		"ask" => Clash::Ask ,
 		"last" => Clash::Last ,
@@ -87,7 +108,17 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	let ( warnings , problems ) = reader.finish();
 	if problems.is_empty() {
 		Ok( (
-			Settings { name , indexes: fields , encryption , sharing , keep , offline , clash } ,
+			Settings {
+				name ,
+				indexes: fields ,
+				encryption ,
+				sharing ,
+				keep ,
+				offline ,
+				clash ,
+				written_by ,
+				storage ,
+			} ,
 			warnings ,
 		))
 	} else {
@@ -95,12 +126,41 @@ pub( super ) fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<
 	}
 }
 
+/// Reads the names of the lambdas that alone can change docs.
+fn read_writers( top: &Section ) -> Option<Vec<String>> {
+	let listed = top.list( "written_by" )?;
+	let mut names = Vec::new();
+	for ( name , line ) in listed {
+		let wrong = |message| top.reader().add( Problem { line , message } );
+		let parts: Vec<_> = name.split( '/' ).collect();
+		let is_full = matches!( parts[ .. ] , [ repo , "lambdas" , own ] if names::is_plain( repo ) && names::is_plain( own ) );
+		if !is_full {
+			wrong( format!(
+				"written_by needs full names, such as tools/lambdas/play, not {name:?}"
+			));
+		} else if names.contains( &name ) {
+			wrong( format!( "written_by has {name} twice" ) );
+		} else {
+			names.push( name );
+		}
+	}
+	if names.len() > MOST_WRITERS {
+		top.wrong( "written_by" , &format!( "can have {MOST_WRITERS} lambdas at most" ) );
+	}
+	Some( names )
+}
+
 /// Reads who sees new docs, and who can add some.
-fn read_sharing( top: &Section , new_docs: &Section ) -> Sharing {
+fn read_sharing( top: &Section , new_docs: &Section , is_written: bool ) -> Sharing {
 	let seen_by = match new_docs.text( "seen_by" , "maker" ).as_str() {
 		"maker" => SeenBy::Maker ,
 		"group" => SeenBy::Group ,
 		"everyone" => SeenBy::Everyone ,
+		"nobody" if is_written => SeenBy::Nobody ,
+		"nobody" => {
+			new_docs.wrong( "seen_by" , "can be nobody only with written_by" );
+			SeenBy::Nobody
+		}
 		other => {
 			let help = format!( "must be maker, group or everyone, not {other:?}" );
 			new_docs.wrong( "seen_by" , &help );
@@ -119,8 +179,16 @@ fn read_sharing( top: &Section , new_docs: &Section ) -> Sharing {
 	if group.is_some() && seen_by != SeenBy::Group {
 		new_docs.wrong( "group" , "needs seen_by: group" );
 	}
+	if is_written {
+		for ( section , key ) in [ ( new_docs , "others_can" ) , ( top , "can_add" ) ] {
+			if section.has( key ) {
+				section.warn( key , "is not used with written_by" );
+			}
+		}
+	}
 	let can_add = top.list( "can_add" );
 	let can_add = can_add.map( |all| all.into_iter().map( |( name , _ )| name ).collect() );
+	let ( others_can , can_add ) = if is_written { ( None , None ) } else { ( others_can , can_add ) };
 	Sharing { seen_by , others_can , group , can_add }
 }
 
@@ -170,7 +238,31 @@ fn read_fields( indexes: &Section , key: &str ) -> Vec<Path> {
 
 #[ cfg( test ) ]
 mod tests {
-	use super::*;
+	use super::{ super::SeenBy , * };
+
+	fn parse( text: &str ) -> Result<( Settings , Vec<Problem> ) , Vec<Problem>> {
+		super::parse( text , false )
+	}
+
+	#[ test ]
+	fn what_only_lambdas_write() {
+		let text = "name: hands\nwritten_by: [games/lambdas/rook, a/lambdas/b]\nstorage: 2MB\nnew_docs: {seen_by: nobody}\noffline: edit";
+		let ( settings , warnings ) = parse( text ).unwrap();
+		assert_eq!( warnings , [] );
+		let names = vec![ "games/lambdas/rook".to_owned() , "a/lambdas/b".to_owned() ];
+		assert_eq!( settings.written_by , Some( names ) );
+		assert!( settings.storage.is_some_and( |bytes| bytes >= 2_000_000 ) );
+		assert_eq!( settings.encryption , Encryption::HostReadable );
+		assert_eq!( settings.sharing.seen_by , SeenBy::Nobody );
+		assert_eq!( settings.offline , Offline::Read );
+		// A list with nothing on it means that nothing can write there.
+		let ( settings , _ ) = parse( "name: a\nwritten_by: []\noffline: off" ).unwrap();
+		assert_eq!( ( settings.written_by , settings.offline ) , ( Some( vec![] ) , Offline::Off ) );
+		let ( settings , warnings ) =
+			parse( "name: a\nwritten_by: []\ncan_add: [admin]\nnew_docs: {others_can: add}" )
+				.unwrap();
+		assert_eq!( ( settings.sharing , warnings.len() ) , ( Sharing::default() , 2 ) );
+	}
 
 	#[ test ]
 	fn good_files() {
@@ -239,10 +331,14 @@ mod tests {
 			( format!( "{GOOD}name: My Cards" ) , 2 , "name must be" ) ,
 			( format!( "{GOOD}name: [a]" ) , 2 , "name must be" ) ,
 			( "name: cards\nnew_docs: {encryption: none}".to_owned() , 2 , "not \"none\"" ) ,
+			( format!( "{GOOD}name: cards\nwritten_by: [a]" ) , 3 , "needs full names" ) ,
+			( "name: a\nwritten_by: [a/pages/b]".to_owned() , 2 , "needs full names" ) ,
+			( "name: a\nwritten_by: [a/lambdas/b, a/lambdas/b]".to_owned() , 2 , "twice" ) ,
+			( "name: a\nstorage: 1MB".to_owned() , 2 , "needs a written_by" ) ,
 			(
-				format!( "{GOOD}name: cards\nwritten_by: [a]" ) ,
+				"name: a\nwritten_by: []\nnew_docs: {encryption: end-to-end}".to_owned() ,
 				3 ,
-				"written_by is not supported yet" ,
+				"must be host-readable" ,
 			) ,
 			( format!( "{GOOD}name: cards\nindexes: {{text: a}}" ) , 3 , "must be a list" ) ,
 			( format!( "{GOOD}name: cards\nindexes: {{text: [a, /a]}}" ) , 3 , "twice" ) ,
@@ -259,7 +355,7 @@ mod tests {
 				"name: cards\nnew_docs:\n  encryption: host-readable\n  seen_by: nobody"
 					.to_owned() ,
 				4 ,
-				"must be maker, group or everyone" ,
+				"only with written_by" ,
 			) ,
 			( "name: a\nname: b".to_owned() , 2 , "twice" ) ,
 			( "name: a\noffline: maybe".to_owned() , 2 , "must be edit, read or off" ) ,

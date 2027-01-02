@@ -615,7 +615,8 @@ impl Carrying {
 		for name in missing {
 			match from.collections.find( &name ) {
 				Some( found ) if may_make && input.flag( "make" )? => {
-					to.collections.add( &from.collections.text( found.id )? , &to.database )?;
+					to.collections
+						.add( &from.collections.text_for_others( &found )? , &to.database )?;
 				}
 				_ => left.push( Json::from( name ) ) ,
 			}

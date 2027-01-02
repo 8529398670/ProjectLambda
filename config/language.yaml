@@ -1733,6 +1733,7 @@ activity:
   did_backups_start: Started a backup
   did_build: Built a lambda
   did_collections_remove: Removed a collection
+  did_collections_restore: Brought back a doc that a lambda deleted
   did_collections_save: Saved a collection
   did_collections_set_mode: Changed who can read a collection
   did_devices_end: Signed out a device
@@ -1993,6 +1994,19 @@ collections:
   forget_heading: Delete the old copies too?
   forget_text: From now on nothing old is kept here. The old copies and the trash that are there now are deleted for good.
   forget_yes: Delete them
+  written_by: Only these lambdas can change docs here
+  written_by_help: "One on each line, such as games/lambdas/rook. People and pages can then only read, and only what a lambda shares with them. The host can read all of it."
+  storage: How much it can store
+  storage_help: "Only with lambdas above. Such as 2GB. Without it, as much as one person."
+  give_heading: Give the docs to the collection?
+  give_text: "{count} docs there belong to people now. From then on they belong to the collection, and only its lambdas can change them. Who can read them stays the same."
+  give_yes: Give them to it
+  take_heading: Give the docs back to people?
+  take_text: "{count} docs belong to the collection now. Each goes to the person whose call made it, and those of nobody go to you."
+  take_yes: Give them back
+  deleted_at: "Deleted {time}, until {until}"
+  deleted_by: "By {name}"
+  trash_more: There are more. Older ones show once these are gone or back.
 
 repos:
   heading: Repos and releases

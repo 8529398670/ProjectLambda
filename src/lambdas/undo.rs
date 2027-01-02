@@ -17,14 +17,27 @@ use crate::wire::{ Call , Failure , Input , Reach };
 /// How much of an input and of a result is kept for the lambda that takes a call back, in bytes.
 const MOST_KEPT: usize = 64_000;
 
-/// Whether a running lambda said that it did something outside.
+/// Whether a running lambda did something that an undo of docs does not reach.
 #[ derive( Clone , Debug , Default ) ]
-pub struct Outside( Arc<AtomicBool> );
+pub struct Outside( Arc<Marks> );
+
+#[ derive( Debug , Default ) ]
+struct Marks {
+	/// It said so itself.
+	outside: AtomicBool ,
+	/// It changed docs that only lambdas write.
+	written: AtomicBool ,
+}
 
 impl Outside {
 	/// Says that something was done that the host cannot take back.
 	pub( crate ) fn mark( &self ) {
-		self.0.store( true , Ordering::Relaxed );
+		self.0.outside.store( true , Ordering::Relaxed );
+	}
+
+	/// Says that docs were changed that only lambdas write.
+	pub( crate ) fn mark_written( &self ) {
+		self.0.written.store( true , Ordering::Relaxed );
 	}
 }
 
@@ -93,13 +106,31 @@ impl Lambdas {
 		})
 	}
 
+	/// Whether the lambda that takes calls back can change everything that the one of this call can
+	/// have changed where only lambdas write.
+	fn writes_the_same( &self , asked: &Asked<'_> , undo: &str ) -> bool {
+		let Ok( undo ) = self.find_live( undo ) else { return false };
+		let all = asked.instance.collections.all();
+		all.iter()
+			.filter( |one| one.is_writer( asked.lambda.id ) )
+			.all( |one| one.is_writer( undo.lambda.id ) )
+	}
+
 	/// Keeps what the lambda needs that takes a call back, if the call did something outside.
 	pub( super ) fn keep_for_undo( &self , asked: &Asked<'_> , result: Option<&Json> ) {
 		// Nobody can undo what came through a link.
-		if !asked.outside.0.load( Ordering::Relaxed ) || asked.reach.visit.is_some() {
+		let marks = &asked.outside.0;
+		let is_written = marks.written.load( Ordering::Relaxed );
+		if !( marks.outside.load( Ordering::Relaxed ) || is_written ) || asked.reach.visit.is_some() {
 			return;
 		}
-		let Some( undo ) = asked.lambda.undo.clone() else { return };
+		let undo =
+			asked.lambda.undo.clone().filter( |undo| {
+				!is_written || !asked.is_keyed && self.writes_the_same( asked , undo )
+			});
+		if undo.is_none() && !is_written {
+			return;
+		}
 		let nothing = Json::Object( Object::new() );
 		let input = asked.input.value( "input" ).unwrap_or( &nothing ).to_string();
 		let result = result.unwrap_or( &Json::Null ).to_string();
@@ -113,7 +144,7 @@ impl Lambdas {
 		};
 		let kept = asked.instance.database.update( |tx| {
 			let mut recorder = Recorder::new( origin , now );
-			if fits {
+			if let Some( undo ) = undo.filter( |_| fits ) {
 				let part = Part::of_call( Uuid::random() , asked.action_id , now );
 				let done = LambdaCall { undo , input , result , share: None };
 				recorder.add( tx , part , &Kept::Call( done ) )?;

@@ -50,6 +50,11 @@ impl Follows {
 		self.accounts.get( &account ).unwrap_or( &self.others ).host == Reaches::None
 	}
 
+	/// Whether the host opens nothing of anybody who has no pick of their own.
+	pub fn closes_others( &self ) -> bool {
+		self.others.host == Reaches::None
+	}
+
 	/// What the API keys of an account can open.
 	pub fn keys_of( &self , account: Uuid ) -> Reaches {
 		self.accounts.get( &account ).unwrap_or( &self.others ).keys

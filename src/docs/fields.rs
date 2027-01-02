@@ -11,7 +11,7 @@ use crate::lists::text::Can;
 use crate::wire::{ Failure , Input };
 
 /// The verbs that change one doc.
-pub( super ) const CHANGES: [ &str; 8 ] = [
+pub( super ) const CHANGES: [ &str; 9 ] = [
 	"docs.create" ,
 	"docs.set" ,
 	"docs.replace" ,
@@ -20,6 +20,7 @@ pub( super ) const CHANGES: [ &str; 8 ] = [
 	"docs.add_to_number" ,
 	"docs.add_to_list" ,
 	"docs.remove_from_list" ,
+	"docs.share" ,
 ];
 
 /// How many fields a caller can choose.
@@ -32,9 +33,21 @@ pub( super ) enum What {
 	Replace( Object ) ,
 	Remove( Vec<Path> ) ,
 	Delete ,
-	AddToNumber { field: Path , by: String } ,
-	AddToList { field: Path , items: Vec<Json> , skip_present: bool } ,
-	RemoveFromList { field: Path , items: Vec<Json> } ,
+	AddToNumber {
+		field: Path ,
+		by: String ,
+	} ,
+	AddToList {
+		field: Path ,
+		items: Vec<Json> ,
+		skip_present: bool ,
+	} ,
+	RemoveFromList {
+		field: Path ,
+		items: Vec<Json> ,
+	} ,
+	/// What is in it stays as it is.
+	Share ,
 }
 
 /// A doc after a change.
@@ -69,6 +82,7 @@ impl What {
 			}
 			"docs.remove" => Self::Remove( read_paths( input.list( "fields" )? )? ) ,
 			"docs.delete" => Self::Delete ,
+			"docs.share" => Self::Share ,
 			"docs.add_to_number" => {
 				let field = read_field( input )?;
 				let by = match input.value( "by" ) {
@@ -99,6 +113,7 @@ impl What {
 			Self::Replace( _ ) => How::Whole ,
 			Self::Remove( paths ) => How::Fields( paths.clone() ) ,
 			Self::Delete => How::Deleted ,
+			Self::Share => How::Fields( Vec::new() ) ,
 			Self::AddToNumber { field , by } => {
 				How::Number { path: field.clone() , by: by.clone() }
 			}
@@ -126,6 +141,7 @@ impl What {
 			}
 			// What it had is kept as an old copy.
 			Self::Delete => data = Object::new() ,
+			Self::Share => {}
 			Self::AddToNumber { field , by } => {
 				let old = match field.get( &data ).map_err( wrong( "field" ) )? {
 					None => "0" ,

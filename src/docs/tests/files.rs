@@ -116,7 +116,7 @@ impl Host {
 	}
 
 	/// Writes a file as a lambda.
-	fn write( &self , key: &str , input: &Value , bytes: &[ u8 ] ) -> Result<Value , String> {
+	pub fn write( &self , key: &str , input: &Value , bytes: &[ u8 ] ) -> Result<Value , String> {
 		let ( outcome , beside ) = self.with_bytes( key , "files.start" , input , b"" );
 		outcome.map_err( |failure| failure.code.into_owned() )?;
 		let Some( Beside::Writer( mut writer ) ) = beside else { panic!( "nothing takes the file" ) };
@@ -127,7 +127,7 @@ impl Host {
 	}
 
 	/// Reads a file as a lambda.
-	fn read_as( &self , key: &str , input: &Value ) -> Result<( Value , Vec<u8> ) , String> {
+	pub fn read_as( &self , key: &str , input: &Value ) -> Result<( Value , Vec<u8> ) , String> {
 		let ( outcome , beside ) = self.with_bytes( key , "files.read" , input , b"" );
 		let about = outcome.map_err( |failure| failure.code.into_owned() )?;
 		let Some( Beside::Reader( reader ) ) = beside else { panic!( "nothing reads the file" ) };

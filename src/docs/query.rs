@@ -4,12 +4,13 @@ use super::fields::read_chosen;
 use super::past::Past;
 use super::read::{ STEP , say_closed , size_of };
 use super::reader::Reader;
-use super::{ Clock , Docs , LONGEST_WAIT , Meta , collection , doc_place , may_read , read_data };
+use super::{
+	Clock , Docs , LONGEST_WAIT , Meta , collection , doc_place , may_read , read_data , sight_in ,
+};
 use crate::collections::Collection;
 use crate::encryption::Uuid;
 use crate::indexes::{ Entries , Indexed , Load , Record };
 use crate::json::{ Json , Object };
-use crate::lists::Sight;
 use crate::people::Instance;
 use crate::query::{ Found , Query , Run };
 use crate::room::{ Asker , Held , Share };
@@ -66,7 +67,7 @@ impl Docs {
 		let scan = |tx: &Tx| {
 			let ( mut run , mut closed ) = ( query.start() , 0 );
 			let reader = Reader::new( tx , &instance , &collection , call )?;
-			let sight = Sight::new( tx , reach.account );
+			let sight = sight_in( tx , reach , &collection );
 			each_doc( tx , collection.id , |doc , meta| {
 				if !may_read( &sight , &collection , &meta )? {
 					return Ok( () );
@@ -88,7 +89,7 @@ impl Docs {
 		if collection.indexes.is_empty() || unknown.is_some() {
 			return instance.database.view( |tx| {
 				if let Some( field ) = unknown {
-					let ( mut count , sight ) = ( 0 , Sight::new( tx , reach.account ) );
+					let ( mut count , sight ) = ( 0 , sight_in( tx , reach , &collection ) );
 					each_doc( tx , collection.id , |_ , meta| {
 						count += usize::from( may_read( &sight , &collection , &meta )? );
 						Ok( () )
@@ -103,7 +104,7 @@ impl Docs {
 		loop {
 			let load = |tx: &Tx , most: u64| load( tx , &collection , most );
 			let look = |tx: &Tx , entries: &Entries<Meta>| {
-				let ( mut run , sight ) = ( query.start() , Sight::new( tx , reach.account ) );
+				let ( mut run , sight ) = ( query.start() , sight_in( tx , reach , &collection ) );
 				for ( doc , entry ) in entries {
 					if may_read( &sight , &collection , &entry.about )? {
 						run.take( *doc , &Indexed { fields: &collection.indexes , entry } )?;
@@ -114,7 +115,7 @@ impl Docs {
 			let finish = |tx: &Tx , run: Option<Run>| {
 				let Some( mut run ) = run else { return scan( tx ) };
 				let reader = Reader::new( tx , &instance , &collection , call )?;
-				let ( mut closed , sight ) = ( 0 , Sight::new( tx , reach.account ) );
+				let ( mut closed , sight ) = ( 0 , sight_in( tx , reach , &collection ) );
 				if Collection::state( tx , collection.id )?.has_sealed {
 					each_doc( tx , collection.id , |doc , meta| {
 						if has_record( &meta ) || !may_read( &sight , &collection , &meta )? {

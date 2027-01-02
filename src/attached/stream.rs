@@ -153,7 +153,8 @@ impl FileWriter {
 		let more = self.buffer.len() as u64;
 		self.attached.check_room( more )?;
 		if let Err( left ) = self.attached.open.take( self.record.account , more , self.room ) {
-			let failure = self.attached.no_room( self.reach.account )?;
+			let place = self.instance.collections.by_id( self.record.collection );
+			let failure = self.attached.no_room( self.reach.account , place.as_deref() )?;
 			return Err( failure.with( "left" , left ).into() );
 		}
 		self.counted += more;

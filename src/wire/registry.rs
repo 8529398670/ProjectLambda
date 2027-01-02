@@ -145,6 +145,17 @@ impl Reach {
 		self.run.as_ref().is_some_and( |run| run.job.is_some() )
 	}
 
+	/// Notes that a lambda changed something which only lambdas write. An undo of docs does not reach
+	/// that, so it is for the lambda that takes its calls back.
+	pub( crate ) fn note_written( &self ) {
+		// The one that takes something back is not taken back itself. A check does nothing real.
+		if let Some( run ) = self.run.as_ref().filter( |run| run.about.undoes.is_none() )
+			&& self.trial.is_none()
+		{
+			run.outside.mark_written();
+		}
+	}
+
 	/// Whether it reaches what is in a collection. Who can only add there does not.
 	#[ must_use ]
 	pub fn reads( &self , collection: &str ) -> bool {

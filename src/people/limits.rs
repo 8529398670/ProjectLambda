@@ -16,6 +16,7 @@ use super::sessions::still_signed_in;
 use super::{ Account , Instance , People , ROLE_OWNER };
 use crate::actions::size_of as size_of_actions;
 use crate::attached::size_of_files;
+use crate::collections::Collection;
 use crate::config::PeopleLimits;
 use crate::config::edit::{ self , New };
 use crate::config::reader::Section;
@@ -233,6 +234,49 @@ impl People {
 		}
 		self.add_storage( account , more );
 		Ok( () )
+	}
+
+	/// The same for a collection that only lambdas write. All of it counts as the collection's, which
+	/// can have as much as one person if its settings say nothing else.
+	pub( crate ) fn take_storage_in(
+		&self ,
+		tx: &Tx ,
+		collection: &Collection ,
+		more: u64 ,
+	) -> Result<()> {
+		let most = self.storage_of( collection );
+		let known = self.sizes.with( |sizes| sizes.get( &collection.id ).copied() );
+		let mut used = known.map_or( u64::MAX , |known| known.used );
+		if used.saturating_add( more ) > most {
+			used = self.count( tx , collection.id )?;
+		}
+		if used.saturating_add( more ) > most {
+			let left = most.saturating_sub( used );
+			return Err( Failure::collection_full( most ).with( "left" , left ).into() );
+		}
+		self.add_storage( collection.id , more );
+		Ok( () )
+	}
+
+	/// How much one person can store if nobody said anything else.
+	pub( crate ) fn usual_storage( &self ) -> u64 {
+		self.settings.limits.storage
+	}
+
+	/// How much a collection that only lambdas write can store.
+	pub( crate ) fn storage_of( &self , collection: &Collection ) -> u64 {
+		collection.storage.unwrap_or( self.settings.limits.storage )
+	}
+
+	/// How much is left of that.
+	pub( crate ) fn storage_left_in(
+		&self ,
+		tx: &Tx ,
+		collection: &Collection ,
+		but: u64 ,
+	) -> Result<u64> {
+		let used = self.count( tx , collection.id )?;
+		Ok( self.storage_of( collection ).saturating_sub( used.saturating_sub( but ) ) )
 	}
 
 	#[ cfg( test ) ]

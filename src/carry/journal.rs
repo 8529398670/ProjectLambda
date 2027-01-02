@@ -377,8 +377,12 @@ impl Carrying {
 			if left == DocsLeft::default() {
 				continue;
 			}
-			if to.collections.find( &collection.name ).is_none() {
-				missing.push( collection.name.clone() );
+			match to.collections.find( &collection.name ) {
+				None => missing.push( collection.name.clone() ) ,
+				Some( there ) if there.is_written() => {
+					return Err( Failure::only_lambdas( &there.name ).into() );
+				}
+				Some( _ ) => {}
 			}
 			docs.insert( collection.id , ( collection.name.clone() , left ) );
 		}
@@ -580,7 +584,12 @@ impl Carrying {
 		for ( id , ( name , _ ) ) in docs {
 			let there = match to.collections.find( &name ) {
 				Some( there ) => there.id ,
-				None => to.collections.add( &from.collections.text( id )? , &to.database )?.id ,
+				None => {
+					let own = from.collections.by_id( id ).context( "a collection is gone" )?;
+					to.collections
+						.add( &from.collections.text_for_others( &own )? , &to.database )?
+						.id
+				}
 			};
 			collections.insert( id , there );
 		}

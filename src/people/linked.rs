@@ -13,12 +13,12 @@ use serde::{ Deserialize , Serialize };
 use super::joining::read_uuid;
 use super::sessions::still_signed_in;
 use super::start_over::accounts_of;
-use super::{ Account , Instance , Member , People , Person , read_person };
+use super::{ Account , Instance , Member , People , Person };
 use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::lists::{ self , Guest };
 use crate::owner;
-use crate::store::{ ACCOUNTS , HANDING_OVER , INSTANCE_LINKS , KNOWN_PEOPLE , Tx };
+use crate::store::{ ACCOUNTS , HANDING_OVER , INSTANCE_LINKS , KNOWN_PEOPLE , PEOPLE , Tx };
 use crate::wire::{ Call , Failure , Input };
 
 /// One link. It is never deleted before its instance is, so that linking again finds the guests.
@@ -208,7 +208,9 @@ impl People {
 		let mut people = BTreeMap::new();
 		for ( place , account ) in tx.all::<Account>( ACCOUNTS )? {
 			if let Entry::Vacant( place ) = people.entry( account.person ) {
-				place.insert( read_person( tx , account.person )? );
+				// While a host is taken over from an export, an account can be there before its person.
+				let Some( person ) = tx.get( PEOPLE , account.person.as_bytes() )? else { continue };
+				place.insert( person );
 			}
 			accounts.push( ( Uuid::from_slice( &place )? , account ) );
 		}

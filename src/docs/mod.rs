@@ -35,6 +35,7 @@ mod undo;
 mod weight;
 mod why;
 mod write;
+mod written;
 
 pub( crate ) use crate::actions::Shared;
 pub( crate ) use adding::{ Allowed , Wanted , closed_among , is_closed , right_for , show_right };
@@ -44,7 +45,7 @@ pub( crate ) use escrow::{ Moves , accounts_to_close , close as close_escrow , h
 pub( crate ) use fields::try_change;
 pub( crate ) use handing::{ Goes , Left , LeftIn };
 pub( crate ) use holder::{ FilesKeys , Holder };
-pub( crate ) use news::{ Change , note_files , open_place };
+pub( crate ) use news::{ Change , list_of , note_files , open_place };
 pub( crate ) use past::moment_of;
 pub( crate ) use permits::release;
 pub( crate ) use permits::take as take_permit;
@@ -233,6 +234,15 @@ struct Meta {
 	/// The account that had it, if another one stands for that since a merge and changed the doc.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	side: Option<Uuid> ,
+	/// In a collection that only lambdas write, the person whose call made it, or whose it was before.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	maker: Option<Uuid> ,
+	/// The full name of the lambda that changed it last there.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	through: Option<String> ,
+	/// Who sends messages to everybody else who has it open there. Without them nobody does.
+	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
+	senders: Option<written::Senders> ,
 }
 
 impl Meta {
@@ -257,6 +267,11 @@ fn rights( sight: &Sight , doc: &Meta ) -> Result<Option<Rights>> {
 		return Ok( None );
 	}
 	sight.of( doc.owner , doc.list.map( |under| under.list ) , doc.sealed.is_some() )
+}
+
+/// What a call can see of a collection.
+fn sight_in<'a>( tx: &'a Tx , reach: &Reach , collection: &Collection ) -> Sight<'a> {
+	Sight::new( tx , collection.standing( reach ) )
 }
 
 /// Whether somebody may know of a doc even when it is deleted.
@@ -492,7 +507,9 @@ impl Docs {
 		}
 		for name in CHANGES {
 			let docs = Arc::clone( &docs );
-			let verb = Verb { name , callers: CALLERS , changes: true , before_setup: false };
+			// A page has one of its own by this name, which its shell does.
+			let callers = if name == "docs.share" { &[ Kind::Lambda ] } else { CALLERS };
+			let verb = Verb { name , callers , changes: true , before_setup: false };
 			registry.add( verb , move |call , input| docs.write( name , call , input ) );
 		}
 	}
@@ -518,7 +535,12 @@ pub( crate ) fn collection(
 		return Err( Failure::not_allowed( &message ) );
 	}
 	let found = instance.collections.find( name );
-	found.ok_or_else( || Failure::not_found( &format!( "There is no collection called {name}." ) ) )
+	let missing = || Failure::not_found( &format!( "There is no collection called {name}." ) );
+	let found = found.ok_or_else( missing )?;
+	if want != Access::Read {
+		written::check_writer( reach , &found )?;
+	}
+	Ok( found )
 }
 
 fn no_doc() -> Failure {

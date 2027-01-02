@@ -441,6 +441,10 @@ impl Lambdas {
 			let keyed = self.read_docs( asked.action_id , reach , whose , instance , asked.input )?;
 			( ends.min( Timestamp::now() + asked.longest ) , keyed.map( Arc::new ) )
 		};
+		// A collection names them as the repo does, and from the first call on it knows their UUIDs.
+		instance
+			.collections
+			.find_writers( &instance.database , |name| self.apps.pieces().id_of( name ) )?;
 		let run = Run {
 			request_id: asked.request_id ,
 			action_id: asked.action_id ,

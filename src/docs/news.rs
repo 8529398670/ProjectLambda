@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use super::carrying::check_held;
 use super::sealed::feed_place;
-use super::{ Docs , Meta , collection , doc_place , find , may_read , no_doc , rights };
+use super::{ Docs , Meta , collection , doc_place , find , may_read , no_doc , rights , written };
 use crate::collections::Collection;
 use crate::encryption::{ Uuid , short_hash };
 use crate::json::Json;
@@ -17,7 +17,7 @@ use crate::lists::text::Can;
 use crate::lists::{ self , Position , Sight };
 use crate::live::Place;
 use crate::people::Instance;
-use crate::store::{ DOC_META , LIST_CHANGES , WriteTx };
+use crate::store::{ DOC_META , LIST_CHANGES , Tx , WriteTx };
 use crate::wire::{ Access , Call , Caller , Input , Reach };
 
 /// How many docs one event names.
@@ -203,8 +203,21 @@ pub( crate ) fn open_place( reach: &Reach , instance: &Instance , place: &Place 
 		if !may_read( &sight , collection , &meta )? {
 			return Ok( None );
 		}
+		if collection.is_written() {
+			// Whoever has only a link sends nothing.
+			if reach.visit.is_some() {
+				return Ok( Some( Can::Read ) );
+			}
+			return written::what_can( &meta , &sight ).map( Some );
+		}
 		Ok( rights( &sight , &meta )?.map( |found| found.can ) )
 	})
+}
+
+/// The list that a doc is under now.
+pub( crate ) fn list_of( tx: &Tx , collection: Uuid , doc: Uuid ) -> Result<Option<Uuid>> {
+	let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection , doc ) )?;
+	Ok( meta.and_then( |meta| meta.list ).map( |under| under.list ) )
 }
 
 /// Lets every device hear that the files of a doc changed, although the doc itself is as it was.

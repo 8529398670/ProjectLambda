@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use super::read::size_of;
 use super::reader::Reader;
 use super::write::Writer;
+use super::written::Asked;
 use super::{
 	Docs , Meta , check_id , check_right , collection , doc_place , is_there , knows , no_doc , parse_body ,
 	read_bytes , shares ,
@@ -45,6 +46,9 @@ pub( super ) struct Placing {
 	others_can: Option<Can> ,
 	/// Whether it is its maker's alone, whatever the collection says.
 	only_me: bool ,
+	/// What a lambda says of a doc in a collection that only lambdas write.
+	pub seen_by: Option<Asked> ,
+	pub can_send: Option<Asked> ,
 }
 
 impl Placing {
@@ -60,7 +64,29 @@ impl Placing {
 		if only_me && ( list.is_some() || group.is_some() || others_can.is_some() ) {
 			return Err( Failure::bad_input( "only_me" , "only_me does not go with a group." ) );
 		}
-		Ok( Self { list , group , others_can , only_me } )
+		let seen_by = Asked::read( input , "seen_by" , false )?;
+		let can_send = Asked::read( input , "can_send" , true )?;
+		Ok( Self { list , group , others_can , only_me , seen_by , can_send } )
+	}
+
+	/// Whether this fits the collection. In a test nobody else is there, so it makes no difference
+	/// then.
+	pub fn check( &self , collection: &Collection , is_test: bool ) -> Result<() , Failure> {
+		if collection.is_written() {
+			if self.list.is_some() || self.group.is_some() || self.others_can.is_some() {
+				let problem = "Here it is seen_by that says who can read a doc.";
+				return Err( Failure::bad_input( "group" , problem ) );
+			}
+			return Ok( () );
+		}
+		if is_test || self.seen_by.is_none() && self.can_send.is_none() {
+			return Ok( () );
+		}
+		let problem = "Only a collection that lists its lambdas under written_by has that.";
+		Err( Failure::bad_input(
+			if self.seen_by.is_some() { "seen_by" } else { "can_send" } ,
+			problem ,
+		))
 	}
 
 	/// Fails if a lambda asks for this with an end-to-end doc. It does not get the secret of any
@@ -130,6 +156,9 @@ pub( crate ) fn is_read_by(
 impl Writer<'_> {
 	/// Fails if the account cannot add docs to a collection.
 	pub fn check_add( &self , collection: &Collection ) -> Result<()> {
+		if collection.is_written() {
+			return Ok( () );
+		}
 		let Some( names ) = &collection.sharing.can_add else { return Ok( () ) };
 		let role = self.docs.people.role_of( self.account )?;
 		if may_add( &self.sight , role , Some( names ) )? {
@@ -146,6 +175,10 @@ impl Writer<'_> {
 
 	/// The list that a new doc goes under, if the host can read it.
 	pub fn place( &self , collection: &Collection , asked: &Placing ) -> Result<Option<Under>> {
+		if collection.is_written() {
+			let only_me = asked.only_me.then_some( &Asked::Maker );
+			return self.place_written( collection , asked.seen_by.as_ref().or( only_me ) );
+		}
 		if let Some( list ) = asked.list {
 			let under = self.newest_of( list )?;
 			self.check_list( None , Some( under ) , false )?;
@@ -158,7 +191,7 @@ impl Writer<'_> {
 		let seen_by = if asked.group.is_some() { SeenBy::Group } else { usual.seen_by };
 		let mut can = asked.others_can.or( usual.others_can );
 		let group = match seen_by {
-			SeenBy::Maker => return Ok( None ) ,
+			SeenBy::Maker | SeenBy::Nobody => return Ok( None ) ,
 			SeenBy::Everyone => {
 				can = can.or( Some( Can::Read ) );
 				let id = lists::everyone_of( self.instance.id );

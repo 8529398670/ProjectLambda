@@ -30,7 +30,9 @@ const CollectionList = {
 			return await Transport.send( "collections.save" , input );
 		} catch ( error ) {
 			if ( error.code !== "not_sure" ) throw error;
-			const isYes = await Ask.show( Text.get( "collections.forget_heading" ) , Text.get( "collections.forget_text" ) , Text.get( "collections.forget_yes" ) , Text.get( "pieces.cancel" ) );
+			const { docs , has_writers } = error.details ?? {};
+			const about = has_writers === undefined ? "forget" : has_writers ? "give" : "take";
+			const isYes = await Ask.show( Text.get( `collections.${about}_heading` ) , Text.get( `collections.${about}_text` , { count: docs } ) , Text.get( `collections.${about}_yes` ) , Text.get( "pieces.cancel" ) );
 			if ( !isYes ) throw error;
 			return Transport.send( "collections.save" , { ...input , is_sure: true } );
 		}
@@ -50,6 +52,8 @@ const CollectionList = {
 		return [
 			editor.line( Text.get( "collections.name" ) , [ "name" ] , Text.get( "collections.name_help" ) ),
 			editor.choice( Text.get( "collections.new_docs" ) , [ "new_docs" , "encryption" ] , readers , "end-to-end" , Text.get( "collections.new_docs_help" ) ),
+			editor.lines( Text.get( "collections.written_by" ) , [ "written_by" ] , Text.get( "collections.written_by_help" ) ),
+			editor.line( Text.get( "collections.storage" ) , [ "storage" ] , Text.get( "collections.storage_help" ) ),
 			editor.lines( Text.get( "collections.filter" ) , [ "indexes" , "filter" ] , Text.get( "collections.filter_help" ) ),
 			editor.lines( Text.get( "collections.text" ) , [ "indexes" , "text" ] , Text.get( "collections.text_help" ) ),
 			editor.line( Text.get( "collections.name_field" ) , [ "name_field" ] , Text.get( "collections.name_field_help" ) ),
@@ -79,10 +83,26 @@ const CollectionList = {
 		return [
 			`${one.name} · ${one.instance.name}`,
 			Build.card( "" , Build.line( holds , "" ) , left > 0 && Build.line( Text.get( one.new_docs === "host-readable" ? "collections.left_closed" : "collections.left_open" , { count: left } ) , "" ) , Build.line( Text.get( "collections.holds_old" , { copies: Build.bytes( count.copy_bytes ) , trash: Build.bytes( count.trash_bytes ) } ) , "" ) , Build.line( this.usedBy( one ) ) ),
-			...modes,
+			...( one.is_written ? [ await this.trash( place ) ] : modes ),
 			editor,
 			Build.card( Text.get( "collections.remove_heading" ) , Build.line( Text.get( "collections.remove_help" ) , "" ) , Build.buttons( remove ) ),
 		];
+	},
+
+	// trash shows what the lambdas deleted where nobody else can. Nothing of what is in it is shown.
+	async trash( place ) {
+		const { items , next } = await Transport.send( "collections.trash" , { ...place , limit: 50 } );
+		const rows = items.map( ( { id , through , deleted } ) => {
+			const restore = Build.button( Text.get( "trash.restore" ) , async () => {
+				await Transport.send( "collections.restore" , { ...place , doc: id } );
+				await Trash.done( "trash.restored" );
+			});
+			restore.setAttribute( "aria-description" , id );
+			const by = through && Text.get( "collections.deleted_by" , { name: through } );
+			return Build.row( { icon: "collection" , name: id , details: [ Text.get( "collections.deleted_at" , Trash.times( deleted ) ) , by ].filter( Boolean ) , buttons: [ restore ] } );
+		});
+		const more = next && Build.line( Text.get( "collections.trash_more" ) , "" );
+		return Build.card( Text.get( "trash.heading" ) , Build.rows( rows , Text.get( "trash.empty" ) ) , more );
 	},
 
 	// mode shows whether the owner signed that the host can read what is saved here. The

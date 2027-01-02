@@ -44,6 +44,7 @@ pub( crate ) use self::undo::{ doc_of , is_other , take_back };
 use self::writers::{ Open , Writers };
 use crate::actions::{ FileChange , Origin };
 use crate::backup::{ self , What , early };
+use crate::collections::Collection;
 use crate::disk::{ Space , Stage };
 use crate::docs::mirrored;
 use crate::docs::{ FilesKeys , Holder , moment_of , read_bytes };
@@ -222,15 +223,28 @@ impl Attached {
 	}
 
 	/// How much an account can still store, without counting one file. The owner can store all
-	/// that fits.
-	fn room_of( &self , tx: &Tx , reach: &Reach , but: Uuid ) -> Result<Option<u64>> {
+	/// that fits. What only lambdas write counts for its collection.
+	fn room_of(
+		&self ,
+		tx: &Tx ,
+		reach: &Reach ,
+		place: &Collection ,
+		but: Uuid ,
+	) -> Result<Option<u64>> {
+		if place.is_written() {
+			let own = find( tx , but )?.map_or( 0 , |one| one.size );
+			return self.people.storage_left_in( tx , place , own ).map( Some );
+		}
 		let own = lists::with_behind( tx , reach.account )?;
 		let own = find( tx , but )?.filter( |one| own.contains( &one.account ) );
 		self.people.storage_left( tx , reach.account , own.map_or( 0 , |one| one.size ) )
 	}
 
 	/// The answer if there is not enough.
-	fn no_room( &self , account: Uuid ) -> Result<Failure> {
+	fn no_room( &self , account: Uuid , place: Option<&Collection> ) -> Result<Failure> {
+		if let Some( place ) = place.filter( |one| one.is_written() ) {
+			return Ok( Failure::collection_full( self.people.storage_of( place ) ) );
+		}
 		let limits = self.people.limits_of( account )?;
 		Ok( Failure::storage_full( limits.map_or( 0 , |limits| limits.storage ) ) )
 	}
@@ -277,11 +291,12 @@ impl Attached {
 				let files = holder.files_keys( tx , &from.instance , from.reach )?;
 				wrap_file_key( &files.own , holder.doc , id , &key )
 			};
-			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
-				return Err( self.no_room( from.reach.account )?.into() );
+			let place = &holder.collection;
+			if self.room_of( tx , from.reach , place , id )?.is_some_and( |room| size > room ) {
+				return Err( self.no_room( from.reach.account , Some( place ) )?.into() );
 			}
 			self.check_room( size )?;
-			let mut record = self.new_record( &holder , from.reach.account , &key , &info );
+			let mut record = self.new_record( &holder , from.reach , &key , &info );
 			record.older_keys = holder.attach( tx )?;
 			( record.size , record.copy_of ) = ( size , copy_of );
 			check_original( tx , &record )?;
@@ -323,7 +338,7 @@ impl Attached {
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let wrapped = wrap_file_key( &files.own , holder.doc , id , &key );
 			let sealed = seal_file_info( &key , id , info.write().as_bytes() );
-			let mut record = self.new_record( &holder , from.reach.account , &wrapped , &sealed );
+			let mut record = self.new_record( &holder , from.reach , &wrapped , &sealed );
 			( record.copy_of , record.is_from_lambda ) = ( copy_of , true );
 			record.older_keys = holder.attach( tx )?;
 			record.piece = record.piece.min( LAMBDA_PIECE );
@@ -335,7 +350,7 @@ impl Attached {
 			self.check_room( 0 )?;
 			let file = self.make( &from.instance , id )?;
 			add( tx , id , &record )?;
-			Ok( ( record , file , self.room_of( tx , from.reach , id )? ) )
+			Ok( ( record , file , self.room_of( tx , from.reach , &holder.collection , id )? ) )
 		};
 		let ( ( record , file , room ) , answer ) = self.change( call , &from , work , |( record , .. )| {
 			let mut answer = vec![ ( "id" , id.into() ) ];
@@ -368,12 +383,12 @@ impl Attached {
 		Ok( answer )
 	}
 
-	fn new_record( &self , holder: &Holder , account: Uuid , key: &[ u8 ] , info: &[ u8 ] ) -> Record {
+	fn new_record( &self , holder: &Holder , reach: &Reach , key: &[ u8 ] , info: &[ u8 ] ) -> Record {
 		let now = Timestamp::now();
 		Record {
 			collection: holder.collection.id ,
 			doc: holder.doc ,
-			account ,
+			account: holder.collection.standing( reach ) ,
 			key: URL_SAFE_NO_PAD.encode( key ) ,
 			older_keys: 0 ,
 			info: URL_SAFE_NO_PAD.encode( info ) ,
@@ -576,13 +591,20 @@ impl Attached {
 		let ( gone , answer ) = database.update( |tx| {
 			let _going = from.reach.ending.hold().ok_or_else( Failure::key_expired )?;
 			let ( holder , mut record ) = Self::find( tx , &from , id , Access::Write , false )?;
-			if self.room_of( tx , from.reach , id )?.is_some_and( |room| size > room ) {
-				return Err( self.no_room( from.reach.account )?.into() );
+			let place = &holder.collection;
+			if self.room_of( tx , from.reach , place , id )?.is_some_and( |room| size > room ) {
+				return Err( self.no_room( from.reach.account , Some( place ) )?.into() );
 			}
 			record.size = size;
 			record.info = URL_SAFE_NO_PAD.encode( &sealed );
 			let gone = complete( tx , id , &mut record )?;
-			undo::record_change( tx , new.origin.clone() , &from.instance , id , FileChange::Added )?;
+			undo::record_change(
+				tx ,
+				( new.origin.clone() , from.reach ) ,
+				&from.instance ,
+				id ,
+				FileChange::Added ,
+			)?;
 			let files = holder.files_keys( tx , &from.instance , from.reach )?;
 			let answer = self.show( tx , &from , &holder , Some( &files ) , ( id , &record ) )?;
 			if let Some( retry ) = &new.retry {
@@ -628,7 +650,7 @@ impl Attached {
 			let ( holder , record ) = Self::find( tx , &from , id , Access::Write , is_done )?;
 			check_free( tx , call , input , holder.doc )?;
 			if is_done && for_good && record.copy_of.is_none() {
-				holder.check_erase( tx , from.reach.account )?;
+				holder.check_erase( tx , from.reach )?;
 			}
 			// A small copy can be made again.
 			if !is_done
@@ -643,7 +665,7 @@ impl Attached {
 				}
 				return remove( tx , id , &record );
 			}
-			let gone = Gone { at: Timestamp::now() , by: from.reach.account };
+			let gone = Gone { at: Timestamp::now() , by: holder.collection.standing( from.reach ) };
 			mark( tx , id , &record , Some( gone ) )?;
 			note_change( tx , call , &from , id , FileChange::Deleted )?;
 			Ok( Vec::new() )

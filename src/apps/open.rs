@@ -47,7 +47,9 @@ pub( super ) fn collections_of(
 		for ( name , access ) in collections {
 			let Some( found ) = instance.collections.find( name ) else { continue };
 			let state = Collection::state( tx , found.id )?;
-			let is_closed = instance.follows().closes( account );
+			let is_closed = !found.is_written() && instance.follows().closes( account );
+			// No page writes what only lambdas do.
+			let access = if found.is_written() { Access::Read.min( *access ) } else { *access };
 			let new_docs = if is_closed { Encryption::EndToEnd } else { found.encryption };
 			let mode = state.modes.get( &account ).map( |mode| mode.to_json( account ) );
 			let paths = |fields: &[ Path ]| -> Json {
@@ -63,7 +65,8 @@ pub( super ) fn collections_of(
 			shown.push( Json::object( [
 				( "name" , name.as_str().into() ) ,
 				( "id" , found.id.into() ) ,
-				( "access" , word( *access ) ) ,
+				( "access" , word( access ) ) ,
+				( "is_written" , found.is_written().into() ) ,
 				( "new_docs" , new_docs.as_str().into() ) ,
 				( "has_sealed" , state.has_sealed.into() ) ,
 				( "mode" , mode.into() ) ,

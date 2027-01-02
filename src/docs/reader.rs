@@ -9,7 +9,7 @@ use super::escrow::Escrow;
 use super::fields::pick;
 use super::paths::Path;
 use super::read::describe;
-use super::{ Meta , doc_key , doc_place , mirrored , parse_body , rights };
+use super::{ Meta , doc_key , doc_place , mirrored , parse_body , rights , sight_in };
 use crate::collections::Collection;
 use crate::encryption::{ Uuid , open_body };
 use crate::json::{ Json , Object };
@@ -86,7 +86,7 @@ impl<'a> Reader<'a> {
 	) -> Result<Self> {
 		let keyed = call.reach().ok().and_then( |reach| reach.keyed.as_deref() );
 		let gives_sealed = call.caller.is_page();
-		let sight = call.reach().ok().map( |reach| Sight::new( tx , reach.account ) );
+		let sight = call.reach().ok().map( |reach| sight_in( tx , reach , collection ) );
 		let hides = call.reach().is_ok_and( |reach| reach.visit.is_some() );
 		let escrow = match call.reach() {
 			Ok( reach ) => Escrow::of( tx , instance , reach )? ,
@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
 	) -> Result<Option<Json>> {
 		let whose = Sight::new( self.tx , meta.owner );
 		let sight = self.sight.as_ref().unwrap_or( &whose );
-		let mut shown = describe( sight , meta , doc , self.hides )?;
+		let mut shown = describe( sight , meta , ( self.collection , doc ) , self.hides )?;
 		// A page can offer to make one that nothing else changes.
 		if mirrored::is_locked( self.tx , doc )? {
 			shown.insert( "is_mirrored".to_owned() , true.into() );

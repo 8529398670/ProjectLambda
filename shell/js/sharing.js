@@ -34,6 +34,8 @@ const Sharing = {
 	// ofDoc runs a verb about who has a doc.
 	async ofDoc( page , verb , input , act ) {
 		const collection = Docs.collection( page , input , verb !== "docs.access" );
+		// A lambda decides it there, and tells nobody who else there is.
+		if ( collection.is_written ) Docs.collection( page , input , true );
 		if ( verb === "docs.put_in_group" ) return this.putInGroup( page , collection , input , act );
 		const id = Docs.checkId( Docs.text( input , "id" ) , "id" );
 		return this[ this.DOCS[ verb ] ]( page , collection , id , input , act );

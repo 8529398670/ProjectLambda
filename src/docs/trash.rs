@@ -18,6 +18,7 @@ use super::sharing::may_share;
 use super::write::{ Who , Writer };
 use super::{
 	Docs , LONGEST_WAIT , Meta , check_id , check_right , collection , doc_place , id_place , knows ,
+	sight_in ,
 };
 use crate::actions;
 use crate::attached;
@@ -27,8 +28,8 @@ use crate::encryption::Uuid;
 use crate::json::Json;
 use crate::keeping::{ after , trusted_now };
 use crate::links;
+use crate::lists;
 use crate::lists::text::Can;
-use crate::lists::{ self , Sight };
 use crate::people::Instance;
 use crate::people::start_over::Sorting;
 use crate::room::Asker;
@@ -458,7 +459,7 @@ impl Docs {
 			let reader = Reader::new( tx , &instance , &collection , call )?;
 			let ( mut items , mut size , mut permits ) = ( Vec::new() , 0 , Permits::default() );
 			let ( mut closed , clock ) = ( 0 , self.clock() );
-			let sight = Sight::new( tx , reach.account );
+			let sight = sight_in( tx , reach , &collection );
 			loop {
 				let found = tx.places_back( TO_DELETE , &prefix , before.as_deref() , AT_ONCE )?;
 				let is_end = found.len() < AT_ONCE;
@@ -523,6 +524,7 @@ impl Docs {
 		if !input.flag( "all" )? {
 			let id = check_id( "id" , input.text( "id" )? )?.to_owned();
 			return self.save( call , reach , &instance , &[] , |writer| {
+				writer.enter( &collection )?;
 				let ( doc , meta ) = writer.in_trash( &collection , &id )?;
 				if !writer.may_share( &meta )? {
 					return Err( Failure::not_for_good().into() );
@@ -536,7 +538,7 @@ impl Docs {
 		}
 		// There can be many of others in it. Nobody waits while this looks for its own.
 		let own = instance.database.view( |tx| {
-			let sight = Sight::new( tx , reach.account );
+			let sight = sight_in( tx , reach , &collection );
 			let mut own = Due::Trash.until( tx , collection.id , Timestamp::MAX , usize::MAX )?;
 			let mut wrong = None;
 			own.retain( |doc| {
@@ -556,6 +558,7 @@ impl Docs {
 		self.save( call , reach , &instance , &[] , |writer| {
 			// The wait for a turn does not count.
 			let ( mut purged , clock ) = ( 0_u64 , self.clock() );
+			writer.enter( &collection )?;
 			// The rest goes with the next call.
 			for doc in own {
 				let meta: Option<Meta> =

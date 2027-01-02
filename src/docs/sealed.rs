@@ -447,8 +447,9 @@ impl Hand<'_> {
 impl Writer<'_> {
 	/// Whether new docs of a collection are end-to-end for whoever makes the changes.
 	pub( super ) fn is_closed( &self , collection: &Collection ) -> bool {
-		collection.encryption == Encryption::EndToEnd
-			|| self.instance.follows().closes( self.account )
+		!collection.is_written()
+			&& ( collection.encryption == Encryption::EndToEnd
+				|| self.instance.follows().closes( self.account ) )
 	}
 
 	/// Checks that a doc can be under this list after a change. Only who manages it puts it under
@@ -936,7 +937,7 @@ impl Part<'_> {
 				return Ok( false );
 			}
 			let whose = [
-				( "by" , meta.by.into() ) ,
+				( "by" , Some( meta.by ).filter( |by| *by != collection ).into() ) ,
 				( "action" , meta.numbered_by.unwrap_or( meta.action ).into() ) ,
 			];
 			let parts = [
@@ -952,7 +953,7 @@ impl Part<'_> {
 			return Ok( true );
 		}
 		let is_key = self.call.caller.kind() == Kind::Key;
-		let mut shown = describe( &self.sight , &meta , doc , hides )?;
+		let mut shown = describe( &self.sight , &meta , ( collection , doc ) , hides )?;
 		shown.insert( "change".to_owned() , number.into() );
 		shown.extend( describe_gone( &meta ) );
 		if is_key && meta.gone.is_none() && meta.sealed.is_some() {

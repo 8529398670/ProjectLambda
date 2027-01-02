@@ -28,6 +28,8 @@ const git = ( ...words ) => execFileSync( "git" , words , { cwd: root , encoding
 const CODE = [ "src" , "crates" , "shell" , "lib" , "config" , "Cargo.toml" , "Cargo.lock" , "build.rs" ];
 // For how long the host knows the jobs, a little less than it says.
 const JOBS = 29 * 24 * 60 * 60 * 1000;
+// The same for what they gave, which the host keeps for a week.
+const RESULTS = 6.9 * 24 * 60 * 60 * 1000;
 
 let isGood = true;
 const check = ( what , isRight , more = "" ) => {
@@ -187,6 +189,8 @@ async function test( name , old ) {
 		execFileSync( "tar" , [ "-xzf" , path.join( folder , `${name}.tar.gz` ) , "-C" , data ] );
 		const { recovery , accounts = [] , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , mirrored , people , seen , steps } = JSON.parse( await readFile( path.join( data , "kept.json" ) , "utf8" ) );
 		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > JOBS ) delete seen.jobs , delete seen.results;
+		// Each of them can go at any moment from then on.
+		if ( Date.now() - Date.parse( seen.steps[ 0 ].at ) > RESULTS ) delete seen.results;
 		const after = await open( root , data , { recovery , other , safer , scripts , bell , schedules , incoming , clients , site , moved , merged , linked , mirrored } , 0 , async ( client , page ) => {
 			compare( `${name} with this program` , seen , await look( client , page , accounts ) );
 			if ( people ) {

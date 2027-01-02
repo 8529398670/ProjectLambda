@@ -201,6 +201,10 @@ pub struct Part {
 	/// The list that a doc was under after it.
 	#[ serde( default , skip_serializing_if = "Option::is_none" ) ]
 	pub list: Option<Uuid> ,
+	/// Whether only lambdas write there. Then no undo of docs takes it back, and whoever started the
+	/// lambda hears of it only if they could read the doc.
+	#[ serde( default , skip_serializing_if = "std::ops::Not::not" ) ]
+	pub is_lambdas: bool ,
 }
 
 /// What history needs of a state that is gone.
@@ -242,6 +246,7 @@ impl Part {
 			is_back: false ,
 			size: 0 ,
 			list: None ,
+			is_lambdas: false ,
 		}
 	}
 }
@@ -422,7 +427,7 @@ fn each_part_but(
 pub fn left( tx: &Tx , action: Uuid ) -> Result<( Vec<Numbered> , Held )> {
 	let ( mut all , mut held ) = ( Vec::new() , Held::of( Room::Answers ) );
 	each_part( tx , action , |one| {
-		if !one.part.is_back {
+		if !one.part.is_back && !one.part.is_lambdas {
 			if !held.grow_behind_others( PART_MEMORY ) {
 				return Err( Failure::no_room().into() );
 			}
@@ -441,7 +446,7 @@ pub fn is_left( tx: &Tx , action: Uuid ) -> Result<bool> {
 fn is_left_but( tx: &Tx , going: &Going , action: Uuid ) -> Result<bool> {
 	let mut is_left = false;
 	each_part_but( tx , going , action , |one| {
-		is_left = !one.part.is_back;
+		is_left = !one.part.is_back && !one.part.is_lambdas;
 		Ok( is_left )
 	})?;
 	Ok( is_left )
@@ -467,6 +472,7 @@ pub fn newest( tx: &Tx , action: Uuid , most: usize ) -> Result<Vec<Numbered>> {
 		for ( place , part ) in some {
 			let one = Numbered { number: number_of( &place )? , part };
 			if one.part.is_back
+				|| one.part.is_lambdas
 				|| going.has( tx , &one )?
 				|| found.iter().any( |other| other.part.subject == one.part.subject )
 			{

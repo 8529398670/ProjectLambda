@@ -13,7 +13,7 @@ use super::sealed::feed_place;
 use super::sharing::may_share;
 use super::{
 	Meta , check_id , check_right , collection , doc_key , doc_place , find , is_there , knows , may_read ,
-	no_doc ,
+	no_doc , sight_in , written ,
 };
 use crate::actions::Moment;
 use crate::collections::Collection;
@@ -76,7 +76,7 @@ impl Holder {
 		let found = found.filter( |( _ , meta )| is_there( &collection , meta ) );
 		let ( doc , meta ) = found.ok_or_else( no_doc )?;
 		let can = if want == Access::Write { Can::Change } else { Can::Read };
-		check_right( &Sight::new( tx , reach.account ) , &meta , can )?;
+		check_right( &sight_in( tx , reach , &collection ) , &meta , can )?;
 		let holder = Self { collection , doc , meta };
 		holder.check( tx , instance , reach , want )?;
 		Ok( holder )
@@ -96,7 +96,7 @@ impl Holder {
 		};
 		let Some( access ) = reach.collections.get( &collection.name ) else { return Ok( None ) };
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
-		let sight = Sight::new( tx , reach.account );
+		let sight = sight_in( tx , reach , &collection );
 		let Some( meta ) = meta else { return Ok( None ) };
 		if !may_read( &sight , &collection , &meta )? {
 			return Ok( None );
@@ -109,6 +109,7 @@ impl Holder {
 			return Err( Failure::not_allowed( &message ).into() );
 		}
 		if want == Access::Write {
+			written::check_writer( reach , &collection )?;
 			check_right( &sight , &meta , Can::Change )?;
 		}
 		let holder = Self { collection , doc , meta };
@@ -127,7 +128,7 @@ impl Holder {
 		let collection = collection( call.reach()? , instance , input , Access::Read )?;
 		check_known( tx , &collection , moment )?;
 		let id = check_id( "doc" , input.text( "doc" )? )?;
-		let sight = Sight::new( tx , call.reach()?.account );
+		let sight = sight_in( tx , call.reach()? , &collection );
 		let was = |doc: Uuid , meta: &Meta| {
 			Ok::<_ , anyhow::Error>(
 				knows( &sight , meta )? && was_there( &sight , &collection , doc , meta , moment )? ,
@@ -168,7 +169,7 @@ impl Holder {
 		check_known( tx , &collection , moment )?;
 		let meta: Option<Meta> = tx.get( DOC_META , &doc_place( collection.id , doc ) )?;
 		let Some( meta ) = meta else { return Ok( None ) };
-		let sight = Sight::new( tx , reach.account );
+		let sight = sight_in( tx , reach , &collection );
 		if !knows( &sight , &meta )? {
 			return Ok( None );
 		}
@@ -203,13 +204,13 @@ impl Holder {
 		Ok( () )
 	}
 
-	/// Whether an account can delete files of it for good.
-	pub fn may_erase( &self , tx: &Tx , account: Uuid ) -> Result<bool> {
-		may_share( &Sight::new( tx , account ) , &self.meta )
+	/// Whether a call can delete files of it for good.
+	pub fn may_erase( &self , tx: &Tx , reach: &Reach ) -> Result<bool> {
+		may_share( &sight_in( tx , reach , &self.collection ) , &self.meta )
 	}
 
-	pub fn check_erase( &self , tx: &Tx , account: Uuid ) -> Result<()> {
-		if self.may_erase( tx , account )? { Ok( () ) } else { Err( Failure::not_for_good().into() ) }
+	pub fn check_erase( &self , tx: &Tx , reach: &Reach ) -> Result<()> {
+		if self.may_erase( tx , reach )? { Ok( () ) } else { Err( Failure::not_for_good().into() ) }
 	}
 
 	/// Fails if an account does not decide who else can use the doc.

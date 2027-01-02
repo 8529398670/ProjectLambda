@@ -53,6 +53,7 @@ impl Manage {
 					( "text" , instance.collections.text( collection.id )?.into() ) ,
 					( "new_docs" , collection.encryption.as_str().into() ) ,
 					( "has_sealed" , state.has_sealed.into() ) ,
+					( "is_written" , collection.is_written().into() ) ,
 					( "used_by" , self.users_of( &instance , &collection.name ).into() ) ,
 				]));
 			}
@@ -106,7 +107,7 @@ impl Manage {
 		Ok( draft.show( found ) )
 	}
 
-	pub( super ) fn save_collection( &self , _: &Call , input: &Input ) -> Result<Json> {
+	pub( super ) fn save_collection( &self , call: &Call , input: &Input ) -> Result<Json> {
 		let draft = Draft::read( input )?;
 		if let Some( problem ) = draft.problem {
 			return Ok( answer( Json::Null , &[ problem ] ) );
@@ -115,6 +116,19 @@ impl Manage {
 			Ok( ( name , keep , _ ) ) => ( name , keep.is_throwaway ) ,
 			Err( problems ) => return Ok( answer( Json::Null , &problems ) ) ,
 		};
+		let ( writers , storage ) = collections::written_in( &draft.text );
+		let has_writers = writers.is_some();
+		if has_writers && self.instance( input )?.follows().closes_others() {
+			let message =
+				"The host opens nothing in this instance, so no lambda can keep docs there.";
+			return Ok( answer( Json::Null , &whole( message.to_owned() ) ) );
+		}
+		let usual = self.people().usual_storage();
+		if storage.is_some_and( |most| most > usual )
+			&& !self.people().is_owner( call.signed_in()?.person )?
+		{
+			return Err( Failure::not_allowed( "Only the owner can give it more storage." ).into() );
+		}
 		if optional_id( input , "id" )?.is_none() {
 			let instance = self.instance( input )?;
 			if instance.collections.find( &name ).is_some() {
@@ -122,6 +136,7 @@ impl Manage {
 				return Ok( answer( Json::Null , &whole( taken ) ) );
 			}
 			let made = instance.collections.add( &draft.text , &instance.database )?;
+			self.find_writers( &instance )?;
 			return Ok( answer( made.id.into() , &[] ) );
 		}
 		let ( instance , old ) = self.collection( input )?;
@@ -144,7 +159,30 @@ impl Manage {
 			let message = "Its old copies and its trash are deleted for good with this.";
 			return Err( Failure::not_sure( message ).into() );
 		}
-		Ok( match instance.collections.change( &old , &draft.text , &instance.database )? {
+		let turns = has_writers != old.is_written();
+		if turns && !input.flag( "is_sure" )? {
+			let count = Docs::size_of( &instance , old.id )?.docs;
+			if count > 0 {
+				let message = if has_writers {
+					"All docs there belong to the collection from then on, and only its lambdas change them."
+				} else {
+					"All docs there belong to people again from then on."
+				};
+				let failure = Failure::not_sure( message ).with( "docs" , count );
+				return Err( failure.with( "has_writers" , has_writers ).into() );
+			}
+		}
+		let changed = if turns {
+			let own = self.people().member( call.signed_in()?.person , instance.id , None )?;
+			let docs = &self.engine.host().docs;
+			docs.change_writers( &instance , &old , &draft.text , own.map( |own| own.id ) )?
+		} else {
+			instance.collections.change( &old , &draft.text , &instance.database )?
+		};
+		if changed.is_ok() {
+			self.find_writers( &instance )?;
+		}
+		Ok( match changed {
 			Ok( new ) => {
 				if ends_old {
 					let ( host , now ) = ( self.engine.host() , Timestamp::now() );
@@ -155,6 +193,24 @@ impl Manage {
 			}
 			Err( message ) => answer( Json::Null , &whole( message ) ) ,
 		})
+	}
+
+	/// Notes the UUIDs of the lambdas that collections list by name, so that another one that gets the
+	/// name later cannot write there.
+	fn find_writers( &self , instance: &Instance ) -> Result<()> {
+		let pieces = self.apps().pieces();
+		instance.collections.find_writers( &instance.database , |name| pieces.id_of( name ) )
+	}
+
+	/// What was deleted where only lambdas write. Nobody else could bring it back.
+	pub( super ) fn written_trash( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let ( instance , collection ) = self.collection( input )?;
+		self.engine.host().docs.written_trash( &instance , &collection , input )
+	}
+
+	pub( super ) fn restore_written( &self , _: &Call , input: &Input ) -> Result<Json> {
+		let ( instance , collection ) = self.collection( input )?;
+		self.engine.host().docs.restore_written( &instance , &collection , input.text( "doc" )? )
 	}
 
 	/// Puts one out of reach with all that is in it, unless something still uses it. It can

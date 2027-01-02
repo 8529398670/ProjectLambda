@@ -335,8 +335,12 @@ impl Docs {
 			let Some( meta ) = tx.get::<Meta>( DOC_META , &place )? else { return Ok( None ) };
 			let Some( sealed ) = &meta.sealed else { return Ok( None ) };
 			let body = tx.body( &place )?.context( "a doc has no body" )?;
-			let mut shown =
-				describe( &Sight::new( tx , viewer.unwrap_or( meta.owner ) ) , &meta , doc , false )?;
+			let mut shown = describe(
+				&Sight::new( tx , viewer.unwrap_or( meta.owner ) ) ,
+				&meta ,
+				( collection , doc ) ,
+				false ,
+			)?;
 			shown.insert( "by".to_owned() , meta.by.into() );
 			shown.insert( "deleted".to_owned() , meta.says_deleted().into() );
 			shown.insert( "sealed".to_owned() , sealed.show( &meta , &body , false ) );
@@ -582,6 +586,11 @@ impl Writer<'_> {
 			return Ok( () );
 		}
 		let to = *route.collections.get( &collection ).context( "a collection has no new place" )?;
+		if let Some( there ) = self.instance.collections.by_id( to )
+			&& there.is_written()
+		{
+			return Err( Failure::only_lambdas( &there.name ).into() );
+		}
 		// What somebody shared themself is theirs alone in the new place.
 		let is_alone = !route.owners.is_empty();
 		if signed.is_some() != old.sealed.is_some()

@@ -116,7 +116,8 @@ impl Stage {
 				bail!( "{wrong}" );
 			}
 			crate::docs::check_places( tx , |collection , account| {
-				known.contains( &collection ) && self.about.owner.has_account( account )
+				known.contains( &collection )
+					&& ( account == collection || self.about.owner.has_account( account ) )
 			})?;
 			let ( mut own , mut said ) = ( attached::sizes_of( tx )? , self.about.files() );
 			own.sort_unstable();

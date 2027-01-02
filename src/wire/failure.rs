@@ -434,6 +434,21 @@ impl Failure {
 		Self::new( 400 , "needs_group" , message )
 	}
 
+	/// For a change where only some lambdas write.
+	#[ must_use ]
+	pub fn only_lambdas( collection: &str ) -> Self {
+		let message =
+			format!( "Only the lambdas that {collection} lists can change something there." );
+		Self::new( 403 , "only_lambdas" , &message )
+	}
+
+	/// For a collection that takes as much as its settings let it.
+	#[ must_use ]
+	pub fn collection_full( limit: u64 ) -> Self {
+		let message = "There is no room left in this collection.";
+		Self::new( 507 , "collection_full" , message ).with( "limit" , limit )
+	}
+
 	/// For someone who can only put something at the end.
 	#[ must_use ]
 	pub fn add_only() -> Self {

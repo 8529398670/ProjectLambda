@@ -119,6 +119,9 @@ pub( crate ) fn closed_among(
 /// Whether the host can open nothing that an account makes in a collection.
 pub( crate ) fn is_closed( instance: &Instance , account: Uuid , collection: &Collection ) -> bool {
 	let follows = instance.follows();
+	if collection.is_written() {
+		return false;
+	}
 	let is_sealed = collection.encryption == Encryption::EndToEnd || follows.closes( account );
 	is_sealed && !follows.opens( account )
 }

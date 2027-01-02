@@ -7,11 +7,11 @@ use jiff::Timestamp;
 use super::From;
 use super::record::{ Gone , Record , find , mark , save };
 use crate::actions::{ self , FileChange , Kept , Moment , Origin , Part , Recorder , Subject };
-use crate::docs::note_files;
+use crate::docs::{ list_of , note_files };
 use crate::encryption::Uuid;
 use crate::people::Instance;
 use crate::store::{ Tx , WriteTx };
-use crate::wire::Call;
+use crate::wire::{ Call , Reach };
 
 /// Adds a change of a file to the action of a call.
 pub( super ) fn note_change(
@@ -21,12 +21,12 @@ pub( super ) fn note_change(
 	id: Uuid ,
 	change: FileChange ,
 ) -> Result<()> {
-	record_change( tx , Origin::of( call , from.reach ) , &from.instance , id , change )
+	record_change( tx , ( Origin::of( call , from.reach ) , from.reach ) , &from.instance , id , change )
 }
 
 pub( super ) fn record_change(
 	tx: &WriteTx ,
-	origin: Origin ,
+	( origin , reach ): ( Origin , &Reach ) ,
 	instance: &Instance ,
 	id: Uuid ,
 	change: FileChange ,
@@ -40,12 +40,20 @@ pub( super ) fn record_change(
 	}
 	// Other browsers hear of it, also where nothing can be undone.
 	note_files( tx , record.collection , record.doc , origin.group )?;
+	let is_written = collection.as_ref().is_some_and( |one| one.is_written() );
+	if is_written {
+		reach.note_written();
+	}
 	if collection.is_none_or( |one| one.keep.is_throwaway ) {
 		return actions::skip( tx , record.collection );
 	}
 	let now = Timestamp::from_second( Timestamp::now().as_second() )?;
 	let mut recorder = Recorder::new( origin , now );
-	recorder.add( tx , part_of( id , &record , now ) , &Kept::File( change ) )?;
+	let mut part = part_of( id , &record , now );
+	if is_written {
+		( part.is_lambdas , part.list ) = ( true , list_of( tx , record.collection , record.doc )? );
+	}
+	recorder.add( tx , part , &Kept::File( change ) )?;
 	recorder.finish( tx )
 }
 
@@ -62,6 +70,7 @@ fn part_of( id: Uuid , record: &Record , at: Timestamp ) -> Part {
 		is_back: false ,
 		size: 0 ,
 		list: None ,
+		is_lambdas: false ,
 	}
 }
 

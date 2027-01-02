@@ -50,6 +50,7 @@ mod sharing;
 mod together;
 mod undo;
 mod why;
+mod written;
 
 const HOME: &str = "https://lambda.example.com";
 const LIMITS: Limits = Limits { doc: 1000 , call: 5000 , batch: 4 , piece: 1000 };
@@ -105,6 +106,7 @@ impl Callers for Keys {
 			( "boards" , Access::Write ) ,
 			( "reports" , Access::Read ) ,
 			( "not-made" , Access::Write ) ,
+			( "tables" , Access::Write ) ,
 		];
 		let collections = collections.map( |( name , access )| ( name.to_owned() , access ) ).into();
 		// What a link gives, by its ID or that of its box.
@@ -131,16 +133,27 @@ impl Callers for Keys {
 			"four" => FOUR ,
 			_ => OTHER ,
 		};
+		let base = Reach::nothing( self.instance , account );
+		// Two lambdas that have names of their own.
+		let base = match kind {
+			"rook" => {
+				Reach { piece: written::ROOK , name: written::ROOK_NAME.to_owned() , ..base }
+			}
+			"crow" => {
+				Reach { piece: written::CROW , name: "games/lambdas/crow".to_owned() , ..base }
+			}
+			_ => base ,
+		};
 		let reach = Arc::new( Reach {
 			collections ,
 			keyed: self.given.lock().unwrap().clone().filter( |_| kind == "lambda" ) ,
 			ending: self.ending.clone() ,
 			// The helper is a lambda that a request with the key called.
-			run: matches!( kind , "run" | "helper" ).then( a_run ) ,
+			run: matches!( kind , "run" | "helper" | "rook" | "crow" ).then( a_run ) ,
 			key: matches!( kind , "key" | "thief" | "helper" ).then_some( by_key::SCRIPT ) ,
 			opener: matches!( kind , "key" | "thief" | "helper" )
 				.then( || Arc::new( by_key::opener( secret ) ) ) ,
-			..Reach::nothing( self.instance , account )
+			..base
 		});
 		Ok( match kind {
 			"page" => Caller::Page( reach ) ,

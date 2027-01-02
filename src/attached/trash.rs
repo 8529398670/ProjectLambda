@@ -81,7 +81,7 @@ impl Attached {
 						let shown =
 							self.show( tx , &from , &holder , files.as_ref() , ( id , &record ) )?;
 						let gone = record.gone.context( "it is in the trash" )?;
-						Ok( ( shown , gone , holder.may_erase( tx , from.reach.account )? ) )
+						Ok( ( shown , gone , holder.may_erase( tx , from.reach )? ) )
 					};
 					if let Some( ( Json::Object( mut shown ) , gone , may_erase ) ) = if_open( look() )?
 					{
@@ -139,7 +139,7 @@ impl Attached {
 				for id in Due::File.until( tx , collection.id , Timestamp::MAX , usize::MAX )? {
 					if let Some( ( holder , _ ) ) =
 						if_open( find_gone( tx , &from , id , Access::Write ) )?
-						&& holder.may_erase( tx , from.reach.account )?
+						&& holder.may_erase( tx , from.reach )?
 					{
 						own.push( id );
 					}
@@ -151,7 +151,7 @@ impl Attached {
 			if !is_all {
 				let id = read_id( input , "file" )?;
 				let ( holder , record ) = find_gone( tx , &from , id , Access::Write )?;
-				holder.check_erase( tx , from.reach.account )?;
+				holder.check_erase( tx , from.reach )?;
 				note_early( tx , &holder.collection , id , &record )?;
 				return Ok( ( remove( tx , id , &record )? , 1_u64 , false ) );
 			}
@@ -160,7 +160,7 @@ impl Attached {
 			for id in own {
 				if let Some( ( holder , record ) ) =
 					if_open( find_gone( tx , &from , id , Access::Write ) )?
-					&& holder.may_erase( tx , from.reach.account )?
+					&& holder.may_erase( tx , from.reach )?
 				{
 					// The rest goes with the next call.
 					if count > 0 && start.elapsed() > LONGEST_PURGE {
